@@ -44,12 +44,6 @@ public final class FreightDtos {
             @NotNull LocalDateTime desiredDate,
             @NotNull @Valid PackageRequest pkg,
             @Size(max = 500) String notes) {}
-
-    public record CreateOfferRequest(
-            @NotNull @DecimalMin("0") @Digits(integer = 8, fraction = 2) BigDecimal price,
-            @NotNull UUID vehicleId,
-            @Size(max = 500) String message) {}
-
     public record AcceptDirectRequest(@NotNull UUID vehicleId) {}
 
     public record DeclineRequest(@Size(max = 500) String reason) {}

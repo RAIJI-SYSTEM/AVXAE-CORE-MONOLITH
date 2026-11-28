@@ -171,59 +171,144 @@ class EmpresaFreteFluxoApiIT extends FluxoTestSupport {
                 .when().post(app("/api/freight-requests/" + freteId + "/accept")).then().statusCode(404);
     }
 
+    private String entrarComCodigo(Conta dono, String companyId, Conta quem) {
+        String codigo = given().auth().oauth2(dono.token()).when().post(app("/api/companies/" + companyId + "/invite-codes"))
+                .then().statusCode(201).extract().path("code");
+        given().auth().oauth2(quem.token()).contentType(ContentType.JSON).body(Map.of("code", codigo))
+                .when().post(app("/api/companies/join")).then().statusCode(200).body("myRole", equalTo("MEMBER"));
+        return codigo;
+    }
+
+    private Map<String, Object> pedidoNoMural(String companyId, Double sugerido) {
+        Map<String, Object> b = new HashMap<>();
+        b.put("kind", "PACKAGE");
+        b.put("companyId", companyId);
+        b.put("origin", Map.of("city", "São Paulo", "state", "SP", "latitude", SE[0], "longitude", SE[1], "address", "Rua da Loja, 100"));
+        b.put("destination", Map.of("city", "Campinas", "state", "SP", "latitude", CAMPINAS[0], "longitude", CAMPINAS[1],
+                "address", "Av. Cliente, 200"));
+        b.put("desiredAt", agora().plusDays(1).format(ISO));
+        b.put("pkg", EncomendaFluxoApiIT.pacote("MEDIUM", 10));
+        if (sugerido != null) b.put("suggestedPrice", sugerido);
+        return b;
+    }
+
     @Test
-    @DisplayName("pedido público: motoristas perto se oferecem; qualquer membro escolhe; as outras ofertas são recusadas")
-    void pedidoPublico() {
+    @DisplayName("pedido público da empresa vai para o mural: motoristas oferecem, qualquer membro escolhe; painel com os números")
+    void pedidoPublicoNoMural() {
         Conta dono = conta("pub-dono");
         Conta joana = conta("pub-joana");
         String companyId = empresa(dono);
-        String convite = given().auth().oauth2(dono.token()).contentType(ContentType.JSON)
-                .body(Map.of("email", joana.username() + "@raiji.com"))
-                .when().post(app("/api/companies/" + companyId + "/members")).then().statusCode(201).extract().path("id");
-        given().auth().oauth2(joana.token()).when().post(app("/api/companies/invites/" + convite + "/accept"))
-                .then().statusCode(200);
+        entrarComCodigo(dono, companyId, joana);
 
-        String freteId = criarFrete(dono, companyId, frete(null, 70.0)).statusCode(201)
-                .body("direct", equalTo(false)).extract().path("id");
+        // frete sem motorista escolhido não existe mais: é pedido do mural
+        criarFrete(dono, companyId, frete(null, 70.0)).statusCode(400).body("message", containsString("mural"));
+        String pedidoId = given().auth().oauth2(dono.token()).contentType(ContentType.JSON).body(pedidoNoMural(companyId, 70.0))
+                .when().post(app("/api/board")).then().statusCode(201).body("companyId", equalTo(companyId))
+                .body("suggestedPrice", equalTo(70.0f)).extract().path("id");
 
         Motorista barato = motorista("pub-barato", 4, null);
         Motorista caro = motorista("pub-caro", 4, null);
         given().auth().oauth2(barato.token()).queryParam("lat", SE[0]).queryParam("lng", SE[1])
-                .when().get(app("/api/freight-requests/nearby")).then().statusCode(200).body("id", hasItem(freteId));
-        given().auth().oauth2(barato.token()).queryParam("lat", RIO[0]).queryParam("lng", RIO[1])
-                .when().get(app("/api/freight-requests/nearby")).then().statusCode(200).body("id", not(hasItem(freteId)));
-
+                .when().get(app("/api/board/region")).then().statusCode(200)
+                .body("find { it.id == '" + pedidoId + "' }.companyName", containsString("Loja Teste"))
+                .body("find { it.id == '" + pedidoId + "' }.suggestedPrice", equalTo(70.0f))
+                .body("find { it.id == '" + pedidoId + "' }.recipientPhone", nullValue());
         String ofertaBarata = given().auth().oauth2(barato.token()).contentType(ContentType.JSON)
                 .body(Map.of("price", 60, "vehicleId", barato.vehicleId(), "message", "Saio cedo"))
-                .when().post(app("/api/freight-requests/" + freteId + "/offers")).then().statusCode(201)
-                .extract().path("id");
-        given().auth().oauth2(barato.token()).contentType(ContentType.JSON)
-                .body(Map.of("price", 55, "vehicleId", barato.vehicleId()))
-                .when().post(app("/api/freight-requests/" + freteId + "/offers")).then().statusCode(409);
-        given().auth().oauth2(caro.token()).contentType(ContentType.JSON)
-                .body(Map.of("price", 90, "vehicleId", caro.vehicleId()))
-                .when().post(app("/api/freight-requests/" + freteId + "/offers")).then().statusCode(201);
-        assertThat(temKind(notificacoes(joana.token(), "COMPANY"), "FREIGHT_OFFER")).isTrue();
+                .when().post(app("/api/board/" + pedidoId + "/offers")).then().statusCode(201).extract().path("id");
+        given().auth().oauth2(caro.token()).contentType(ContentType.JSON).body(Map.of("price", 90, "vehicleId", caro.vehicleId()))
+                .when().post(app("/api/board/" + pedidoId + "/offers")).then().statusCode(201);
+        assertThat(temKind(notificacoes(joana.token(), "COMPANY"), "BOARD_OFFER")).isTrue();
 
-        // a membro Joana vê as ofertas (mais barata primeiro) e escolhe
-        List<Map<String, Object>> ofertas = given().auth().oauth2(joana.token())
-                .when().get(app("/api/freight-requests/" + freteId + "/offers")).then().statusCode(200)
-                .extract().jsonPath().getList("$");
-        assertThat(ofertas).hasSize(2);
-        assertThat(ofertas.get(0).get("id")).isEqualTo(ofertaBarata);
+        given().auth().oauth2(joana.token()).when().get(app("/api/companies/" + companyId + "/summary")).then().statusCode(200)
+                .body("openRequests", equalTo(1)).body("offersToChoose", equalTo(2)).body("activeDeliveries", equalTo(0));
+        // quem não é membro não vê o painel
+        given().auth().oauth2(caro.token()).when().get(app("/api/companies/" + companyId + "/summary")).then().statusCode(404);
 
-        given().auth().oauth2(joana.token())
-                .when().post(app("/api/freight-requests/" + freteId + "/offers/" + ofertaBarata + "/accept"))
-                .then().statusCode(200).body("status", equalTo("ACCEPTED")).body("deliveryId", notNullValue());
-        assertThat(temKind(notificacoes(barato.token(), "DRIVER"), "FREIGHT_OFFER_ACCEPTED")).isTrue();
-        assertThat(temKind(notificacoes(caro.token(), "DRIVER"), "FREIGHT_OFFER_DECLINED")).isTrue();
+        // a membro Joana escolhe a mais barata: vira encomenda da empresa, confirmada
+        String deliveryId = given().auth().oauth2(joana.token())
+                .when().post(app("/api/board/" + pedidoId + "/offers/" + ofertaBarata + "/accept")).then().statusCode(200)
+                .body("status", equalTo("ACCEPTED")).extract().path("deliveryId");
+        given().auth().oauth2(dono.token()).when().get(app("/api/deliveries/" + deliveryId)).then().statusCode(200)
+                .body("companyId", equalTo(companyId)).body("price", equalTo(60.0f)).body("status", equalTo("CONFIRMED"));
+        assertThat(temKind(notificacoes(caro.token(), "DRIVER"), "BOARD_OFFER_DECLINED")).isTrue();
+        given().auth().oauth2(dono.token()).when().get(app("/api/companies/" + companyId + "/summary")).then().statusCode(200)
+                .body("openRequests", equalTo(0)).body("activeDeliveries", equalTo(1)).body("awaitingPayment", equalTo(1))
+                .body("awaitingPaymentCents", equalTo(6000));
+        // com encomenda em andamento a empresa não pode ser excluída
+        given().auth().oauth2(dono.token()).when().delete(app("/api/companies/" + companyId)).then().statusCode(409)
+                .body("message", containsString("encomenda em andamento"));
+    }
 
-        // fechado: não aceita mais ofertas; quem não é membro não vê as ofertas
-        given().auth().oauth2(motorista("pub-tarde", 4, null).token()).contentType(ContentType.JSON)
-                .body(Map.of("price", 10, "vehicleId", barato.vehicleId()))
-                .when().post(app("/api/freight-requests/" + freteId + "/offers")).then().statusCode(409);
-        given().auth().oauth2(caro.token()).when().get(app("/api/freight-requests/" + freteId + "/offers"))
-                .then().statusCode(404);
+    @Test
+    @DisplayName("CNPJ fantasia, código de convite, papéis, passar o cargo de dono, sair e excluir a empresa")
+    void gestao() {
+        Conta dono = conta("ges-dono");
+        Conta joana = conta("ges-joana");
+        String cnpjMei = "99000003000192";
+        given().auth().oauth2(dono.token()).when().get(app("/api/companies/test-cnpjs")).then().statusCode(200)
+                .body("$", hasSize(3)).body("find { it.cnpj == '" + cnpjMei + "' }.kind", equalTo("MEI"));
+        int consultas = FakeBrasilApi.CONSULTAS.size();
+        String companyId = cadastrar(dono, cnpjMei).statusCode(201).body("kind", equalTo("MEI"))
+                .body("displayName", equalTo("Ana Doces (teste)")).extract().path("id");
+        assertThat(FakeBrasilApi.CONSULTAS).as("CNPJ fantasia não consulta a Receita").hasSize(consultas);
+
+        // código de convite: vale uma vez; aceita minúsculas e sem traço
+        String codigo = given().auth().oauth2(dono.token()).when().post(app("/api/companies/" + companyId + "/invite-codes"))
+                .then().statusCode(201).body("code", org.hamcrest.Matchers.matchesPattern("[A-Z2-9]{4}-[A-Z2-9]{4}"))
+                .extract().path("code");
+        given().auth().oauth2(joana.token()).contentType(ContentType.JSON).body(Map.of("code", codigo.replace("-", "").toLowerCase()))
+                .when().post(app("/api/companies/join")).then().statusCode(200).body("myRole", equalTo("MEMBER"));
+        given().auth().oauth2(conta("ges-outro").token()).contentType(ContentType.JSON).body(Map.of("code", codigo))
+                .when().post(app("/api/companies/join")).then().statusCode(404);
+        String cancelado = given().auth().oauth2(joana.token()).when().post(app("/api/companies/" + companyId + "/invite-codes"))
+                .then().statusCode(201).extract().path("id");
+        given().auth().oauth2(dono.token()).when().get(app("/api/companies/" + companyId + "/invite-codes")).then()
+                .body("id", hasItem(cancelado)).body("code", not(hasItem(codigo)));
+        given().auth().oauth2(joana.token()).when().delete(app("/api/companies/" + companyId + "/invite-codes/" + cancelado))
+                .then().statusCode(204);
+
+        Map<String, Object> detalhe = given().auth().oauth2(dono.token()).when().get(app("/api/companies/" + companyId))
+                .then().statusCode(200).body("members", hasSize(2)).extract().as(Map.class);
+        @SuppressWarnings("unchecked") List<Map<String, Object>> membros = (List<Map<String, Object>>) detalhe.get("members");
+        String donoId = (String) membros.stream().filter(m -> Boolean.TRUE.equals(m.get("you"))).findFirst().orElseThrow().get("id");
+        String joanaId = (String) membros.stream().filter(m -> !Boolean.TRUE.equals(m.get("you"))).findFirst().orElseThrow().get("id");
+
+        // só o dono edita; o único dono não deixa de ser dono nem sai
+        given().auth().oauth2(joana.token()).contentType(ContentType.JSON).body(Map.of("tradeName", "Hack"))
+                .when().patch(app("/api/companies/" + companyId)).then().statusCode(403);
+        given().auth().oauth2(dono.token()).contentType(ContentType.JSON).body(Map.of("tradeName", "Doces da Ana", "phone", "(11) 98888-7777"))
+                .when().patch(app("/api/companies/" + companyId)).then().statusCode(200)
+                .body("displayName", equalTo("Doces da Ana")).body("phone", equalTo("(11) 98888-7777"));
+        given().auth().oauth2(dono.token()).contentType(ContentType.JSON).body(Map.of("role", "MEMBER"))
+                .when().put(app("/api/companies/" + companyId + "/members/" + donoId + "/role")).then().statusCode(409);
+        given().auth().oauth2(dono.token()).when().delete(app("/api/companies/" + companyId + "/members/" + donoId)).then().statusCode(409);
+
+        // passa o cargo: Joana vira dona, o antigo dono vira gestor e perde a edição
+        given().auth().oauth2(dono.token()).contentType(ContentType.JSON).body(Map.of("memberId", joanaId))
+                .when().post(app("/api/companies/" + companyId + "/transfer")).then().statusCode(200)
+                .body("company.myRole", equalTo("MEMBER"));
+        given().auth().oauth2(dono.token()).contentType(ContentType.JSON).body(Map.of("tradeName", "X"))
+                .when().patch(app("/api/companies/" + companyId)).then().statusCode(403);
+        // Joana torna o antigo dono dono de novo (dois donos); aí ele pode sair
+        given().auth().oauth2(joana.token()).contentType(ContentType.JSON).body(Map.of("role", "OWNER"))
+                .when().put(app("/api/companies/" + companyId + "/members/" + donoId + "/role")).then().statusCode(200)
+                .body("role", equalTo("OWNER"));
+        given().auth().oauth2(dono.token()).when().delete(app("/api/companies/" + companyId + "/members/" + donoId)).then().statusCode(204);
+        given().auth().oauth2(dono.token()).when().get(app("/api/companies/" + companyId)).then().statusCode(404);
+
+        // excluir: bloqueia com pedido aberto no mural; depois de cancelar, exclui e libera o CNPJ
+        String pedido = given().auth().oauth2(joana.token()).contentType(ContentType.JSON).body(pedidoNoMural(companyId, null))
+                .when().post(app("/api/board")).then().statusCode(201).extract().path("id");
+        given().auth().oauth2(joana.token()).when().delete(app("/api/companies/" + companyId)).then().statusCode(409)
+                .body("message", containsString("mural"));
+        given().auth().oauth2(joana.token()).when().post(app("/api/board/" + pedido + "/cancel")).then().statusCode(200);
+        given().auth().oauth2(joana.token()).when().delete(app("/api/companies/" + companyId)).then().statusCode(204);
+        given().auth().oauth2(joana.token()).when().get(app("/api/companies/mine")).then().body("id", not(hasItem(companyId)));
+        given().auth().oauth2(dono.token()).when().get(app("/api/companies/test-cnpjs")).then()
+                .body("find { it.cnpj == '" + cnpjMei + "' }.registered", equalTo(false));
+        String nova = cadastrar(dono, cnpjMei).statusCode(201).extract().path("id");
+        given().auth().oauth2(dono.token()).when().delete(app("/api/companies/" + nova)).then().statusCode(204);
     }
 
     @Test

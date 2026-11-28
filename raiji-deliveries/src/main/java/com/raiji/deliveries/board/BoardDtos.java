@@ -29,7 +29,11 @@ public final class BoardDtos {
             @NotNull LocalDateTime desiredAt,
             @Valid PackageRequest pkg,
             UUID companyId,
-            @Size(max = 500) String notes) {}
+            @Size(max = 500) String notes,
+            /** Referência para os motoristas (opcional) */
+            @DecimalMin(value = "1.00", message = "O valor mínimo é R$ 1,00.")
+            @DecimalMax(value = "99999.99", message = "Valor alto demais.")
+            @Digits(integer = 5, fraction = 2, message = "Valor inválido.") BigDecimal suggestedPrice) {}
 
     /** rideId = levar numa carona que já publiquei; vehicleId = viagem nova. Exatamente um dos dois. */
     public record CreateBoardOffer(
@@ -57,7 +61,7 @@ public final class BoardDtos {
             String companyName, String originCity, String originState, Double originLatitude, Double originLongitude,
             String originAddress, String destinationCity, String destinationState, Double destinationLatitude,
             Double destinationLongitude, String destinationAddress, LocalDateTime desiredAt, int tripDistanceMeters,
-            Integer distanceMeters, MatchingRide matchingRide, String notes,
+            Integer distanceMeters, MatchingRide matchingRide, String notes, BigDecimal suggestedPrice,
             PackageSize size, String description, BigDecimal weightKg, Integer lengthCm, Integer widthCm, Integer heightCm,
             Boolean fragile, String recipientName, String recipientPhone,
             long pendingOffers, BoardOfferResponse myOffer,

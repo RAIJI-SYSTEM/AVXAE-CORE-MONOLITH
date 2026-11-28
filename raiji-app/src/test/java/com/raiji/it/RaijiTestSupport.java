@@ -90,6 +90,8 @@ public abstract class RaijiTestSupport {
 
         // CNPJ: SEMPRE a BrasilAPI falsa (servidor local) — nenhum teste consulta a Receita de verdade
         registro.add("raiji.companies.cnpj-base-url", FakeBrasilApi::start);
+        // CNPJs fantasia (99.000.00X/0001-XX) ligados: os testes de empresa usam um deles
+        registro.add("raiji.companies.test-cnpjs", () -> "true");
     }
 
     protected String app(String caminho) { return "http://localhost:" + porta + caminho; }

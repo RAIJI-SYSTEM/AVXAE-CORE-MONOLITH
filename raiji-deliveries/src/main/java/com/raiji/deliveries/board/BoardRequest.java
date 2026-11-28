@@ -75,6 +75,9 @@ public class BoardRequest extends AuditableEntity {
     @Column(name = "notes", length = 500)
     private String notes;
 
+    @Column(name = "suggested_price", precision = 10, scale = 2)
+    private java.math.BigDecimal suggestedPrice;
+
     /** Só em PACKAGE (null em SEAT). */
     @Embedded
     @AttributeOverrides({
@@ -139,6 +142,8 @@ public class BoardRequest extends AuditableEntity {
     public void setDestinationAddress(String v) { this.destinationAddress = v; }
     public LocalDateTime getDesiredAt() { return desiredAt; }
     public void setDesiredAt(LocalDateTime v) { this.desiredAt = v; }
+    public java.math.BigDecimal getSuggestedPrice() { return suggestedPrice; }
+    public void setSuggestedPrice(java.math.BigDecimal v) { this.suggestedPrice = v; }
     public String getNotes() { return notes; }
     public void setNotes(String v) { this.notes = v; }
     public PackageDetails getPkg() { return pkg; }

@@ -9,7 +9,14 @@ import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.util.Optional;
+
 import com.raiji.users.company.CompanyDtos.CnpjPreview;
+import com.raiji.users.company.CompanyDtos.InviteCodeResponse;
+import com.raiji.users.company.CompanyDtos.TestCnpjResponse;
+import com.raiji.users.company.CompanyDtos.UpdateCompanyRequest;
 import com.raiji.users.company.CompanyDtos.CompanyDetailResponse;
 import com.raiji.users.company.CompanyDtos.CompanyResponse;
 import com.raiji.users.company.CompanyDtos.InviteResponse;
@@ -26,7 +33,9 @@ import org.springframework.web.server.ResponseStatusException;
  *   <li>Cadastro pelo CNPJ: consulta a Receita (BrasilAPI); só CNPJ ATIVO. Quem cadastra vira OWNER.</li>
  *   <li>Vários gestores: qualquer membro ativo convida por e-mail; a pessoa aceita no app
  *       entrando com aquele e-mail (verificado).</li>
- *   <li>Qualquer membro ativo cria pedidos e aprova pagamentos; o OWNER também remove membros.</li>
+ *   <li>Qualquer membro ativo cria pedidos, aprova pagamentos e convida (por e-mail ou código).</li>
+ *   <li>Dono (OWNER, pode haver mais de um): edita a empresa, muda papéis, remove gestores e exclui a
+ *       empresa. Sempre sobra pelo menos um dono.</li>
  *   <li>A empresa não tem frota/funcionários motoristas: quem dirige é sempre um motorista da plataforma.</li>
  * </ul>
  */
@@ -39,13 +48,35 @@ public class CompanyService {
     private final CompanyMemberRepository members;
     private final CnpjLookup cnpjLookup;
     private final CompanyInviteMailer inviteMailer;
+    private final CompanyInviteCodeRepository codes;
+    private final TestCnpjs testCnpjs;
+    private final List<CompanyActivity> activities;
+    private final SecureRandom random = new SecureRandom();
+
+    /** Código de convite: sem letras/números que se confundem (0/O, 1/I/L) */
+    private static final String CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+    static final Duration CODE_TTL = Duration.ofDays(7);
+    /** Freio contra gerar códigos sem parar */
+    static final int MAX_CODES_PER_DAY = 30;
 
     public CompanyService(CompanyRepository companies, CompanyMemberRepository members,
-                          CnpjLookup cnpjLookup, CompanyInviteMailer inviteMailer) {
+                          CnpjLookup cnpjLookup, CompanyInviteMailer inviteMailer, CompanyInviteCodeRepository codes,
+                          TestCnpjs testCnpjs, List<CompanyActivity> activities) {
         this.companies = companies;
         this.members = members;
         this.cnpjLookup = cnpjLookup;
         this.inviteMailer = inviteMailer;
+        this.codes = codes;
+        this.testCnpjs = testCnpjs;
+        this.activities = activities;
+    }
+
+    /** CNPJs fantasia aceitos sem a Receita (vazio quando a chave de testes está desligada). */
+    @Transactional(readOnly = true)
+    public List<TestCnpjResponse> testCnpjs() {
+        return testCnpjs.list().stream().map(c -> new TestCnpjResponse(c.cnpj(), Cnpj.format(c.cnpj()), c.tradeName(),
+                c.mei() ? CompanyKind.MEI : CompanyKind.EMPRESA, c.city(), c.state(),
+                companies.findByCnpjAndDeletedAtIsNull(c.cnpj()).isPresent())).toList();
     }
 
     /** Prévia: o que a Receita diz desse CNPJ (para a pessoa confirmar antes de cadastrar). */
@@ -186,8 +217,8 @@ public class CompanyService {
     }
 
     /**
-     * Remove um membro (ou cancela um convite). O dono remove qualquer um; um
-     * membro só pode sair (remover a si mesmo). O dono não sai da empresa.
+     * Remove um membro (ou cancela um convite). O dono remove qualquer um; quem não é dono só
+     * sai (remove a si mesmo). Um dono só sai se houver outro dono.
      */
     @Transactional
     public void removeMember(UUID companyId, UUID memberId, String userSub) {
@@ -197,8 +228,9 @@ public class CompanyService {
                 .filter(m -> m.getCompanyId().equals(companyId) && OPEN.contains(m.getStatus()))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Membro não encontrado."));
         boolean souEu = alvo.getId().equals(eu.getId());
-        if (souEu && eu.getRole() == MemberRole.OWNER) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "O dono não pode sair da empresa.");
+        if (souEu && eu.getRole() == MemberRole.OWNER && donos(companyId) <= 1) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Você é o único dono. Passe o cargo de dono para alguém antes de sair.");
         }
         if (!souEu && eu.getRole() != MemberRole.OWNER) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Só o dono da empresa remove outros membros.");
@@ -209,6 +241,208 @@ public class CompanyService {
 
     // ------------------------------------------------------------------ apoio
 
+    // ------------------------------------------------------------------ gestão (dono)
+
+    @Transactional
+    public CompanyResponse update(UUID companyId, String userSub, UpdateCompanyRequest body) {
+        Company company = ativa(companyId);
+        exigirDono(companyId, userSub);
+        String nome = body.tradeName() == null ? null : body.tradeName().trim();
+        company.setTradeName(nome == null || nome.isEmpty() ? null : nome);
+        String fone = body.phone() == null ? null : body.phone().trim();
+        company.setPhone(fone == null || fone.isEmpty() ? null : fone);
+        return CompanyResponse.of(companies.save(company), MemberRole.OWNER);
+    }
+
+    /** Busca de novo os dados na Receita (razão social, situação, atividade, cidade). */
+    @Transactional
+    public CompanyResponse refresh(UUID companyId, String userSub) {
+        Company company = ativa(companyId);
+        exigirDono(companyId, userSub);
+        CnpjInfo info = consultar(company.getCnpj());
+        if (info.legalName() != null) company.setLegalName(info.legalName());
+        company.setKind(info.mei() ? CompanyKind.MEI : CompanyKind.EMPRESA);
+        company.setRegistrationStatus(info.registrationStatus() == null ? "DESCONHECIDA" : info.registrationStatus());
+        company.setMainActivity(truncate(info.mainActivity(), 255));
+        company.setCity(info.city());
+        company.setState(info.state() == null ? null : info.state().toUpperCase(Locale.ROOT));
+        company.setVerifiedAt(Instant.now());
+        return CompanyResponse.of(companies.save(company), MemberRole.OWNER);
+    }
+
+    /** Dono torna um gestor dono (ou volta a gestor). Sempre sobra pelo menos um dono. */
+    @Transactional
+    public MemberResponse changeRole(UUID companyId, UUID memberId, MemberRole role, String userSub) {
+        ativa(companyId);
+        exigirDono(companyId, userSub);
+        CompanyMember alvo = membroAtivo(companyId, memberId);
+        if (alvo.getRole() == MemberRole.OWNER && role != MemberRole.OWNER && donos(companyId) <= 1) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "A empresa precisa de pelo menos um dono. Torne outra pessoa dona antes.");
+        }
+        alvo.setRole(role);
+        return MemberResponse.of(members.save(alvo), userSub);
+    }
+
+    /** Passa o cargo de dono: a pessoa escolhida vira dona e eu viro gestor. */
+    @Transactional
+    public CompanyDetailResponse transferOwnership(UUID companyId, UUID memberId, String userSub) {
+        ativa(companyId);
+        CompanyMember eu = exigirDono(companyId, userSub);
+        CompanyMember alvo = membroAtivo(companyId, memberId);
+        if (alvo.getId().equals(eu.getId())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Escolha outra pessoa.");
+        }
+        alvo.setRole(MemberRole.OWNER);
+        eu.setRole(MemberRole.MEMBER);
+        members.save(alvo);
+        members.save(eu);
+        return get(companyId, userSub);
+    }
+
+    /** Exclui a empresa (só sem nada em andamento). Os pedidos antigos continuam no histórico. */
+    @Transactional
+    public void delete(UUID companyId, String userSub) {
+        Company company = ativa(companyId);
+        exigirDono(companyId, userSub);
+        for (CompanyActivity a : activities) {
+            Optional<String> motivo = a.blockingReason(companyId);
+            if (motivo.isPresent()) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "Não dá para excluir agora: " + motivo.get() + ". Conclua ou cancele antes.");
+            }
+        }
+        Instant agora = Instant.now();
+        for (CompanyMember m : members.findByCompanyIdAndStatusIn(companyId, OPEN)) {
+            m.setStatus(MemberStatus.REMOVED);
+            members.save(m);
+        }
+        for (CompanyInviteCode c : codes.findUsable(companyId, agora)) {
+            c.setRevokedAt(agora);
+            codes.save(c);
+        }
+        company.setDeletedAt(agora);
+        companies.save(company);
+    }
+
+    // ------------------------------------------------------------------ convite por código
+
+    /** Gera um código de uso único (7 dias) para mandar por WhatsApp. Qualquer membro ativo. */
+    @Transactional
+    public InviteCodeResponse createInviteCode(UUID companyId, String userSub) {
+        ativa(companyId);
+        exigirMembro(companyId, userSub);
+        Instant agora = Instant.now();
+        if (codes.countByCompanyIdAndCreatedAtAfter(companyId, agora.minus(Duration.ofDays(1))) >= MAX_CODES_PER_DAY) {
+            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
+                    "Muitos códigos gerados hoje. Use um dos que ainda valem.");
+        }
+        CompanyInviteCode c = new CompanyInviteCode();
+        c.setCompanyId(companyId);
+        c.setCode(novoCodigo());
+        c.setExpiresAt(agora.plus(CODE_TTL));
+        return InviteCodeResponse.of(codes.save(c));
+    }
+
+    @Transactional(readOnly = true)
+    public List<InviteCodeResponse> inviteCodes(UUID companyId, String userSub) {
+        ativa(companyId);
+        exigirMembro(companyId, userSub);
+        return codes.findUsable(companyId, Instant.now()).stream().map(InviteCodeResponse::of).toList();
+    }
+
+    @Transactional
+    public void revokeInviteCode(UUID companyId, UUID codeId, String userSub) {
+        ativa(companyId);
+        exigirMembro(companyId, userSub);
+        CompanyInviteCode c = codes.findById(codeId).filter(x -> x.getCompanyId().equals(companyId))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Código não encontrado."));
+        if (c.getRevokedAt() == null && c.getUsedAt() == null) {
+            c.setRevokedAt(Instant.now());
+            codes.save(c);
+        }
+    }
+
+    /** Entrar na empresa com o código: vira gestor. */
+    @Transactional
+    public CompanyResponse join(String rawCode, Jwt jwt) {
+        String email = verifiedEmail(jwt);
+        String code = normalizarCodigo(rawCode);
+        Instant agora = Instant.now();
+        CompanyInviteCode c = codes.findByCodeForUpdate(code).filter(x -> x.usable(agora))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "Código inválido ou vencido. Peça um novo a quem convidou você."));
+        Company company = ativa(c.getCompanyId());
+        if (members.existsByCompanyIdAndUserSubAndStatus(company.getId(), jwt.getSubject(), MemberStatus.ACTIVE)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Você já participa desta empresa.");
+        }
+        // Já havia convite por e-mail para esta pessoa: aproveita ele
+        CompanyMember m = members.findOpenByEmail(company.getId(), email, OPEN).orElseGet(CompanyMember::new);
+        if (m.getId() == null) {
+            m.setCompanyId(company.getId());
+            m.setEmail(email);
+            m.setRole(MemberRole.MEMBER);
+            m.setInvitedBy(c.getCreatedBy());
+            m.setInvitedAt(c.getCreatedAt());
+        }
+        m.setUserSub(jwt.getSubject());
+        if (m.getDisplayName() == null) m.setDisplayName(jwt.getClaimAsString("name"));
+        m.setStatus(MemberStatus.ACTIVE);
+        m.setJoinedAt(agora);
+        members.save(m);
+        c.setUsedBy(jwt.getSubject());
+        c.setUsedAt(agora);
+        codes.save(c);
+        return CompanyResponse.of(company, m.getRole());
+    }
+
+    private String novoCodigo() {
+        for (int tentativa = 0; tentativa < 10; tentativa++) {
+            StringBuilder sb = new StringBuilder(9);
+            for (int i = 0; i < 8; i++) {
+                if (i == 4) sb.append('-');
+                sb.append(CODE_ALPHABET.charAt(random.nextInt(CODE_ALPHABET.length())));
+            }
+            if (!codes.existsByCode(sb.toString())) return sb.toString();
+        }
+        throw new IllegalStateException("Não foi possível gerar um código de convite.");
+    }
+
+    /** "k7qm 4xpt" -> "K7QM-4XPT" */
+    static String normalizarCodigo(String raw) {
+        String s = raw == null ? "" : raw.toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]", "");
+        return s.length() == 8 ? s.substring(0, 4) + "-" + s.substring(4) : s;
+    }
+
+    // ------------------------------------------------------------------ apoio
+
+    private Company ativa(UUID companyId) {
+        return companies.findById(companyId).filter(c -> c.getDeletedAt() == null).orElseThrow(this::naoEncontrada);
+    }
+
+    private CompanyMember exigirMembro(UUID companyId, String userSub) {
+        return members.findByCompanyIdAndUserSubAndStatus(companyId, userSub, MemberStatus.ACTIVE)
+                .orElseThrow(this::naoEncontrada);
+    }
+
+    private CompanyMember exigirDono(UUID companyId, String userSub) {
+        CompanyMember eu = exigirMembro(companyId, userSub);
+        if (eu.getRole() != MemberRole.OWNER) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Só quem é dono da empresa pode fazer isso.");
+        }
+        return eu;
+    }
+
+    private CompanyMember membroAtivo(UUID companyId, UUID memberId) {
+        return members.findById(memberId)
+                .filter(m -> m.getCompanyId().equals(companyId) && m.getStatus() == MemberStatus.ACTIVE)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Membro não encontrado."));
+    }
+
+    private long donos(UUID companyId) {
+        return members.countByCompanyIdAndRoleAndStatus(companyId, MemberRole.OWNER, MemberStatus.ACTIVE);
+    }
+
     private CompanyMember meuConvite(UUID memberId, Jwt jwt) {
         String email = verifiedEmail(jwt);
         return members.findById(memberId)
@@ -217,6 +451,8 @@ public class CompanyService {
     }
 
     private CnpjInfo consultar(String cnpj) {
+        Optional<CnpjInfo> fantasia = testCnpjs.find(cnpj);
+        if (fantasia.isPresent()) return fantasia.get();
         try {
             return cnpjLookup.find(cnpj).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
                     "CNPJ não encontrado na Receita Federal."));

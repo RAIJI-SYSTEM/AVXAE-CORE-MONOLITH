@@ -130,6 +130,7 @@ public class BoardService {
         b.setDestinationAddress(d.address());
         b.setDesiredAt(body.desiredAt());
         b.setNotes(body.notes() == null || body.notes().isBlank() ? null : body.notes().trim());
+        b.setSuggestedPrice(body.suggestedPrice());
         b.setPkg(pack ? Packages.from(body.pkg()) : null);
         return one(requests.save(b), sub);
     }
@@ -418,7 +419,7 @@ public class BoardService {
                 (int) Math.round(GeoSupport.haversine(o.getY(), o.getX(), d.getY(), d.getX())),
                 match == null || match.getDistance() == null ? null : (int) Math.round(match.getDistance() / 100) * 100,
                 r == null ? null : new MatchingRide(r.getId(), r.getOriginCity(), r.getDestinationCity(), r.getDepartureDate()),
-                b.getNotes(), p == null ? null : p.getSize(), p == null ? null : p.getDescription(), p == null ? null : p.getWeightKg(),
+                b.getNotes(), b.getSuggestedPrice(), p == null ? null : p.getSize(), p == null ? null : p.getDescription(), p == null ? null : p.getWeightKg(),
                 p == null ? null : p.getLengthCm(), p == null ? null : p.getWidthCm(), p == null ? null : p.getHeightCm(),
                 p == null ? null : p.isFragile(), mine && p != null ? p.getRecipientName() : null,
                 mine && p != null ? p.getRecipientPhone() : null,

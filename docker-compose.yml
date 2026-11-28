@@ -81,6 +81,8 @@
         STRIPE_API_KEY: ${STRIPE_API_KEY:-}
         STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
         RAIJI_INTERMUNICIPAL_REQUIRES_BUSINESS: ${RAIJI_INTERMUNICIPAL_REQUIRES_BUSINESS:-false}
+        # Testes: 3 CNPJs fantasia aceitos sem a Receita (veja application.yml)
+        RAIJI_COMPANY_TEST_CNPJS: ${RAIJI_COMPANY_TEST_CNPJS:-false}
         # Foto da CNH (temporária): RustFS local
         DRIVER_DOCS_BUCKET: raiji-driver-docs
         DRIVER_DOCS_S3_ENDPOINT: http://rustfs:9000

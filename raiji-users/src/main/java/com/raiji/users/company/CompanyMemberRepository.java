@@ -29,5 +29,7 @@ public interface CompanyMemberRepository extends JpaRepository<CompanyMember, UU
     Optional<CompanyMember> findOpenByEmail(@Param("companyId") UUID companyId, @Param("email") String email,
                                             @Param("statuses") Collection<MemberStatus> statuses);
 
+    List<CompanyMember> findByCompanyIdAndStatus(UUID companyId, MemberStatus status);
+
     long countByCompanyIdAndRoleAndStatus(UUID companyId, MemberRole role, MemberStatus status);
 }

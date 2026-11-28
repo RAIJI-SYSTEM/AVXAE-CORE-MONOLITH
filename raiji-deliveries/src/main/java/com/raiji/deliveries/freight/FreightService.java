@@ -12,7 +12,6 @@ import com.raiji.common.embeddable.CargoDetails;
 import com.raiji.deliveries.domain.Delivery;
 import com.raiji.deliveries.domain.PackageDetails;
 import com.raiji.deliveries.freight.FreightDtos.CreateFreightRequest;
-import com.raiji.deliveries.freight.FreightDtos.CreateOfferRequest;
 import com.raiji.deliveries.freight.FreightDtos.FreightPlace;
 import com.raiji.deliveries.freight.FreightDtos.FreightResponse;
 import com.raiji.deliveries.freight.FreightDtos.OfferResponse;
@@ -35,8 +34,9 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 /**
- * Propostas de frete de empresas. Qualquer membro ativo da empresa cria, cancela
- * e escolhe ofertas (e aprova o pagamento). Ao fechar, o motorista ganha uma
+ * Propostas DIRETAS de frete: a empresa propõe um valor a um motorista, que aceita ou recusa.
+ * (O pedido aberto a vários motoristas virou pedido do mural: {@code BoardService}; os fretes
+ * públicos antigos continuam só para consulta.) Qualquer membro ativo da empresa cria e cancela. Ao fechar, o motorista ganha uma
  * viagem EXCLUSIVA (fora da busca) já com a encomenda aceita — daí em diante é o
  * fluxo normal da encomenda (código de coleta, palavra-chave de entrega).
  */
@@ -82,7 +82,11 @@ public class FreightService {
             throw bad("A data desejada não pode passar de 3 meses.");
         }
         String alvo = body.targetDriverSub() == null || body.targetDriverSub().isBlank() ? null : body.targetDriverSub().trim();
-        if (alvo != null) {
+        if (alvo == null) {
+            // Pedido aberto a vários motoristas agora é do mural (POST /api/board com companyId)
+            throw bad("Para receber ofertas de vários motoristas, publique no mural da região.");
+        }
+        {
             if (body.offeredPrice() == null) {
                 throw bad("Na proposta direta, informe o valor oferecido ao motorista.");
             }
@@ -164,32 +168,6 @@ public class FreightService {
         return view(requests.save(f), company.displayName(), true, null);
     }
 
-    /** A empresa escolhe uma oferta: fecha o frete; as outras ofertas são recusadas. */
-    @Transactional
-    public FreightResponse acceptOffer(UUID id, UUID offerId, String memberSub) {
-        FreightRequest f = requests.findByIdForUpdate(id).filter(x -> x.getDeletedAt() == null).orElseThrow(this::naoEncontrado);
-        Company company = membership.requireActiveMember(f.getCompanyId(), memberSub);
-        exigirAberto(f);
-        FreightOffer offer = offers.findById(offerId)
-                .filter(o -> o.getRequestId().equals(id) && o.getStatus() == OfferStatus.PENDING)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Oferta não encontrada."));
-
-        fechar(f, company, offer.getDriverSub(), offer.getDriverName(), offer.getVehicleId(), offer.getPrice(), memberSub);
-        offer.setStatus(OfferStatus.ACCEPTED);
-        offers.save(offer);
-        f.setAcceptedOfferId(offer.getId());
-        notifier.driver(offer.getDriverSub(), "FREIGHT_OFFER_ACCEPTED", f.getRideId(), f.getId(),
-                company.displayName() + " aceitou sua oferta de R$ " + offer.getPrice().toPlainString()
-                        + ". A viagem já está nas suas viagens.");
-        for (FreightOffer o : offers.findByRequestIdAndStatus(id, OfferStatus.PENDING)) {
-            o.setStatus(OfferStatus.DECLINED);
-            offers.save(o);
-            notifier.driver(o.getDriverSub(), "FREIGHT_OFFER_DECLINED", null, f.getId(),
-                    company.displayName() + " escolheu outra oferta para o frete até " + f.getDestinationCity() + ".");
-        }
-        return view(requests.save(f), company.displayName(), true, null);
-    }
-
     // ------------------------------------------------------------------ motorista
 
     /** Propostas diretas para mim, em aberto. */
@@ -197,19 +175,6 @@ public class FreightService {
     public List<FreightResponse> forMe(String driverSub) {
         return requests.findByTargetDriverSubAndStatusAndDeletedAtIsNullOrderByDesiredDateAsc(driverSub, FreightStatus.OPEN)
                 .stream().map(f -> view(f, membership.displayName(f.getCompanyId()), false, driverSub)).toList();
-    }
-
-    /** Pedidos públicos com a origem perto de mim. */
-    @Transactional(readOnly = true)
-    public List<FreightResponse> nearby(String driverSub, double lat, double lng, double radiusMeters) {
-        GeoSupport.validate(lat, lng);
-        if (radiusMeters <= 0 || radiusMeters > 100_000) {
-            throw bad("O raio deve ser maior que zero e no máximo 100 km.");
-        }
-        List<UUID> minhasEmpresas = membership.companyIdsOf(driverSub);
-        return requests.findOpenNearby(lat, lng, radiusMeters, LocalDateTime.now(clock)).stream()
-                .filter(f -> !minhasEmpresas.contains(f.getCompanyId()))
-                .map(f -> view(f, membership.displayName(f.getCompanyId()), false, driverSub)).toList();
     }
 
     /** Aceitar a proposta direta (escolhendo o veículo): vira viagem exclusiva + encomenda aceita. */
@@ -241,51 +206,6 @@ public class FreightService {
                 "O motorista recusou o frete para " + f.getDestinationCity() + "."
                         + (f.getDeclineReason() == null ? "" : " Motivo: " + f.getDeclineReason()));
         return view(requests.save(f), membership.displayName(f.getCompanyId()), false, driverSub);
-    }
-
-    /** Oferecer-se para um pedido público. */
-    @Transactional
-    public OfferResponse offer(UUID id, String driverSub, String driverName, CreateOfferRequest body) {
-        FreightRequest f = requests.findByIdForUpdate(id).filter(x -> x.getDeletedAt() == null).orElseThrow(this::naoEncontrado);
-        if (f.direct()) {
-            throw naoEncontrado();
-        }
-        exigirAberto(f);
-        if (membership.isActiveMember(f.getCompanyId(), driverSub)) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Você não pode se oferecer para um frete da sua empresa.");
-        }
-        if (offers.existsByRequestIdAndDriverSubAndStatus(id, driverSub, OfferStatus.PENDING)) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Você já tem uma oferta para este frete.");
-        }
-        FreightOffer o = new FreightOffer();
-        o.setRequestId(id);
-        o.setDriverSub(driverSub);
-        o.setDriverName(driverName);
-        o.setVehicleId(vehicleId(body.vehicleId()));
-        o.setPrice(body.price());
-        o.setMessage(body.message() == null || body.message().isBlank() ? null : body.message().trim());
-        o = offers.save(o);
-        notifier.company(f.getCompanyId(), "FREIGHT_OFFER", null, f.getId(),
-                (driverName == null ? "Um motorista" : driverName) + " ofereceu R$ " + body.price().toPlainString()
-                        + " para o frete até " + f.getDestinationCity() + ".");
-        return OfferResponse.of(o);
-    }
-
-    @Transactional
-    public void withdrawOffer(UUID id, UUID offerId, String driverSub) {
-        FreightOffer o = offers.findById(offerId)
-                .filter(x -> x.getRequestId().equals(id) && x.getDriverSub().equals(driverSub)
-                        && x.getStatus() == OfferStatus.PENDING)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Oferta não encontrada."));
-        o.setStatus(OfferStatus.WITHDRAWN);
-        offers.save(o);
-    }
-
-    @Transactional(readOnly = true)
-    public List<OfferResponse> myOffers(String driverSub) {
-        return offers.findByDriverSubAndStatusInAndDeletedAtIsNullOrderByCreatedAtDesc(driverSub,
-                List.of(OfferStatus.PENDING, OfferStatus.ACCEPTED, OfferStatus.DECLINED)).stream()
-                .map(OfferResponse::of).toList();
     }
 
     // ------------------------------------------------------------------ apoio
@@ -369,11 +289,6 @@ public class FreightService {
         if (roles == null || !roles.contains("DRIVER")) {
             throw bad("Esta pessoa não é motorista verificado no Raiji.");
         }
-    }
-
-    private static UUID vehicleId(UUID id) {
-        if (id == null) throw bad("Escolha o veículo.");
-        return id;
     }
 
     private Company companyOf(FreightRequest f) {

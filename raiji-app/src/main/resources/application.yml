@@ -95,6 +95,9 @@ raiji:
   # Empresas: consulta do CNPJ na Receita (BrasilAPI, dados abertos, grátis).
   companies:
     cnpj-base-url: ${RAIJI_CNPJ_BASE_URL:https://brasilapi.com.br}
+    # MODO DE TESTES: aceita 3 CNPJs fantasia (99.000.001/0001-01, 99.000.002/0001-48 e
+    # 99.000.003/0001-92, este MEI) sem consultar a Receita. Nunca ligue em produção.
+    test-cnpjs: ${RAIJI_COMPANY_TEST_CNPJS:false}
     timeout-seconds: 15
 
   # Regras liga/desliga.

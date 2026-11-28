@@ -46,6 +46,9 @@ public class Company extends AuditableEntity {
     @Column(length = 2)
     private String state;
 
+    @Column(length = 20)
+    private String phone;
+
     @Column(name = "verified_at", nullable = false)
     private Instant verifiedAt;
 
@@ -71,6 +74,8 @@ public class Company extends AuditableEntity {
     public void setCity(String v) { this.city = v; }
     public String getState() { return state; }
     public void setState(String v) { this.state = v; }
+    public String getPhone() { return phone; }
+    public void setPhone(String v) { this.phone = v; }
     public Instant getVerifiedAt() { return verifiedAt; }
     public void setVerifiedAt(Instant v) { this.verifiedAt = v; }
 }
