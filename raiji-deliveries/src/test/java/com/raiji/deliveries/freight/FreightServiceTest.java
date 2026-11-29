@@ -3,7 +3,6 @@ package com.raiji.deliveries.freight;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -22,10 +21,8 @@ import java.util.UUID;
 
 import com.raiji.deliveries.domain.Delivery;
 import com.raiji.deliveries.freight.FreightDtos.CreateFreightRequest;
-import com.raiji.deliveries.freight.FreightDtos.CreateOfferRequest;
 import com.raiji.deliveries.freight.FreightDtos.FreightPlace;
 import com.raiji.deliveries.freight.FreightDtos.FreightResponse;
-import com.raiji.deliveries.freight.FreightDtos.OfferResponse;
 import com.raiji.deliveries.repository.DeliveryRepository;
 import com.raiji.deliveries.service.DeliveryNotifier;
 import com.raiji.rides.domain.Ride;
@@ -131,16 +128,10 @@ class FreightServiceTest {
     // ------------------------------------------------------------------ empresa
 
     @Test
-    void criaFretePublico() {
-        stubSave();
-        FreightResponse r = service.create(companyId, "member", body(null, new BigDecimal("120.00")));
-
-        assertThat(r.companyName()).isEqualTo("Transportes Lima");
-        assertThat(r.direct()).isFalse();
-        assertThat(r.originState()).isEqualTo("SP");
-        assertThat(r.notes()).isEqualTo("cuidado");
-        assertThat(r.offeredPrice()).isEqualByComparingTo("120.00");
-        verify(notifier, never()).driver(anyString(), anyString(), any(), any(), anyString());
+    void fretePublicoVaiParaOMural() {
+        // Pedido aberto a vários motoristas é publicado no mural, não como frete
+        assertStatus(() -> service.create(companyId, "member", body(null, new BigDecimal("120.00"))), HttpStatus.BAD_REQUEST);
+        verify(requests, never()).save(any());
     }
 
     @Test
@@ -254,46 +245,6 @@ class FreightServiceTest {
         assertStatus(() -> service.cancel(requestId, "member"), HttpStatus.CONFLICT);
     }
 
-    @Test
-    void aceitaOfertaEFechaOFrete() {
-        FreightRequest f = freight(FreightStatus.OPEN, null);
-        when(requests.findByIdForUpdate(requestId)).thenReturn(Optional.of(f));
-        stubSave();
-        FreightOffer escolhida = offer(null, "driver-1");
-        when(offers.findById(escolhida.getId())).thenReturn(Optional.of(escolhida));
-        stubRideEPagamento();
-
-        FreightResponse r = service.acceptOffer(requestId, escolhida.getId(), "member");
-
-        assertThat(r.status()).isEqualTo(FreightStatus.ACCEPTED);
-        assertThat(escolhida.getStatus()).isEqualTo(OfferStatus.ACCEPTED);
-        assertThat(f.getAcceptedOfferId()).isEqualTo(escolhida.getId());
-        assertThat(f.getRideId()).isNotNull();
-        assertThat(f.getDeliveryId()).isNotNull();
-        verify(notifier).driver(eq("driver-1"), eq("FREIGHT_OFFER_ACCEPTED"), any(), any(), anyString());
-    }
-
-    @Test
-    void aceiteValidaOfertaEStatus() {
-        when(requests.findByIdForUpdate(requestId)).thenReturn(Optional.of(freight(FreightStatus.OPEN, null)));
-        when(offers.findById(any())).thenReturn(Optional.empty());
-        assertStatus(() -> service.acceptOffer(requestId, UUID.randomUUID(), "member"), HttpStatus.NOT_FOUND);
-
-        when(requests.findByIdForUpdate(requestId)).thenReturn(Optional.of(freight(FreightStatus.CANCELLED, null)));
-        assertStatus(() -> service.acceptOffer(requestId, UUID.randomUUID(), "member"), HttpStatus.CONFLICT);
-    }
-
-    @Test
-    void freteComDataPassadaNaoFecha() {
-        FreightRequest f = freight(FreightStatus.OPEN, null);
-        f.setDesiredDate(LocalDateTime.now(clock).minusDays(1));
-        when(requests.findByIdForUpdate(requestId)).thenReturn(Optional.of(f));
-        FreightOffer escolhida = offer(null, "driver-1");
-        when(offers.findById(escolhida.getId())).thenReturn(Optional.of(escolhida));
-
-        assertStatus(() -> service.acceptOffer(requestId, escolhida.getId(), "member"), HttpStatus.CONFLICT);
-    }
-
     // ------------------------------------------------------------------ motorista
 
     @Test
@@ -301,31 +252,6 @@ class FreightServiceTest {
         when(requests.findByTargetDriverSubAndStatusAndDeletedAtIsNullOrderByDesiredDateAsc("driver-1", FreightStatus.OPEN))
                 .thenReturn(List.of(freight(FreightStatus.OPEN, "driver-1")));
         assertThat(service.forMe("driver-1")).hasSize(1);
-    }
-
-    @Test
-    void fretesPublicosPertoDeMim() {
-        when(requests.findOpenNearby(anyDouble(), anyDouble(), anyDouble(), any()))
-                .thenReturn(List.of(freight(FreightStatus.OPEN, null)));
-        when(membership.companyIdsOf("driver-1")).thenReturn(List.of());
-
-        assertThat(service.nearby("driver-1", -23.5, -46.6, 10_000)).hasSize(1);
-    }
-
-    @Test
-    void nearByValidaCoordenadasERaio() {
-        assertThatThrownBy(() -> service.nearby("driver-1", 999, 0, 1000)).isInstanceOf(IllegalArgumentException.class);
-        assertStatus(() -> service.nearby("driver-1", -23.5, -46.6, 0), HttpStatus.BAD_REQUEST);
-        assertStatus(() -> service.nearby("driver-1", -23.5, -46.6, 200_000), HttpStatus.BAD_REQUEST);
-    }
-
-    @Test
-    void nearByEscondeFretesDaPropriaEmpresa() {
-        FreightRequest daEmpresa = freight(FreightStatus.OPEN, null);
-        when(requests.findOpenNearby(anyDouble(), anyDouble(), anyDouble(), any()))
-                .thenReturn(List.of(daEmpresa));
-        when(membership.companyIdsOf("driver-1")).thenReturn(List.of(companyId));
-        assertThat(service.nearby("driver-1", -23.5, -46.6, 10_000)).isEmpty();
     }
 
     @Test
@@ -359,60 +285,6 @@ class FreightServiceTest {
         verify(notifier).company(eq(companyId), eq("FREIGHT_DECLINED"), eq(null), any(), anyString());
 
         assertStatus(() -> service.declineDirect(requestId, "outro", null), HttpStatus.NOT_FOUND);
-    }
-
-    @Test
-    void ofereceParaFretePublico() {
-        FreightRequest f = freight(FreightStatus.OPEN, null);
-        when(requests.findByIdForUpdate(requestId)).thenReturn(Optional.of(f));
-        when(offers.save(any())).thenAnswer(inv -> inv.getArgument(0));
-
-        OfferResponse r = service.offer(requestId, "driver-1", "Carlos", new CreateOfferRequest(new BigDecimal("80"), UUID.randomUUID(), "  oi  "));
-
-        assertThat(r.price()).isEqualByComparingTo("80");
-        assertThat(r.message()).isEqualTo("oi");
-        verify(notifier).company(eq(companyId), eq("FREIGHT_OFFER"), eq(null), any(), anyString());
-    }
-
-    @Test
-    void ofertaValidaFreteDiretoEmpresaDuplicadaEVeiculo() {
-        FreightRequest direto = freight(FreightStatus.OPEN, "driver-1");
-        when(requests.findByIdForUpdate(requestId)).thenReturn(Optional.of(direto));
-        CreateOfferRequest body = new CreateOfferRequest(new BigDecimal("80"), UUID.randomUUID(), null);
-        assertStatus(() -> service.offer(requestId, "driver-1", "Carlos", body), HttpStatus.NOT_FOUND);
-
-        FreightRequest publico = freight(FreightStatus.OPEN, null);
-        when(requests.findByIdForUpdate(requestId)).thenReturn(Optional.of(publico));
-        when(membership.isActiveMember(companyId, "driver-1")).thenReturn(true);
-        assertStatus(() -> service.offer(requestId, "driver-1", "Carlos", body), HttpStatus.CONFLICT);
-
-        when(membership.isActiveMember(companyId, "driver-1")).thenReturn(false);
-        when(offers.existsByRequestIdAndDriverSubAndStatus(requestId, "driver-1", OfferStatus.PENDING)).thenReturn(true);
-        assertStatus(() -> service.offer(requestId, "driver-1", "Carlos", body), HttpStatus.CONFLICT);
-
-        when(offers.existsByRequestIdAndDriverSubAndStatus(requestId, "driver-1", OfferStatus.PENDING)).thenReturn(false);
-        CreateOfferRequest semVeiculo = new CreateOfferRequest(new BigDecimal("80"), null, null);
-        assertStatus(() -> service.offer(requestId, "driver-1", "Carlos", semVeiculo), HttpStatus.BAD_REQUEST);
-    }
-
-    @Test
-    void retiraOferta() {
-        FreightOffer o = offer(null, "driver-1");
-        when(offers.findById(o.getId())).thenReturn(Optional.of(o));
-
-        service.withdrawOffer(requestId, o.getId(), "driver-1");
-        assertThat(o.getStatus()).isEqualTo(OfferStatus.WITHDRAWN);
-
-        assertStatus(() -> service.withdrawOffer(requestId, o.getId(), "outro"), HttpStatus.NOT_FOUND);
-        when(offers.findById(o.getId())).thenReturn(Optional.of(o));
-        assertStatus(() -> service.withdrawOffer(requestId, o.getId(), "driver-1"), HttpStatus.NOT_FOUND);
-    }
-
-    @Test
-    void minhasOfertas() {
-        when(offers.findByDriverSubAndStatusInAndDeletedAtIsNullOrderByCreatedAtDesc(eq("driver-1"), any()))
-                .thenReturn(List.of(offer(null, "driver-1")));
-        assertThat(service.myOffers("driver-1")).hasSize(1);
     }
 
     // ------------------------------------------------------------------ apoio

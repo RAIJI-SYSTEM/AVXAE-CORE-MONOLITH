@@ -114,7 +114,7 @@ class BoardServiceTest {
 
     private BoardDtos.CreateBoardRequest createBody(BoardKind kind, UUID companyId) {
         return new BoardDtos.CreateBoardRequest(kind, place("São Paulo", "sp"), place("Campinas", "sp"), soon(),
-                kind == BoardKind.PACKAGE ? Fixtures.pkgRequest() : null, companyId, "  observação  ");
+                kind == BoardKind.PACKAGE ? Fixtures.pkgRequest() : null, companyId, "  observação  ", null);
     }
 
     // ------------------------------------------------------------------ publicar
@@ -167,26 +167,26 @@ class BoardServiceTest {
     void rejeitaPedidoMuitoProximoOuMuitoDistante() {
         LocalDateTime agora = LocalDateTime.now(clock);
         BoardDtos.CreateBoardRequest cedo = new BoardDtos.CreateBoardRequest(BoardKind.SEAT, place("A", "SP"),
-                place("B", "SP"), agora.plusMinutes(10), null, null, null);
+                place("B", "SP"), agora.plusMinutes(10), null, null, null, null);
         assertStatus(() -> service.publish("owner", "Ana", cedo), HttpStatus.BAD_REQUEST);
 
         BoardDtos.CreateBoardRequest longe = new BoardDtos.CreateBoardRequest(BoardKind.SEAT, place("A", "SP"),
-                place("B", "SP"), agora.plusMonths(4), null, null, null);
+                place("B", "SP"), agora.plusMonths(4), null, null, null, null);
         assertStatus(() -> service.publish("owner", "Ana", longe), HttpStatus.BAD_REQUEST);
     }
 
     @Test
     void validaPacoteEEmpresaPorTipo() {
         BoardDtos.CreateBoardRequest semPacote = new BoardDtos.CreateBoardRequest(BoardKind.PACKAGE, place("A", "SP"),
-                place("B", "SP"), soon(), null, null, null);
+                place("B", "SP"), soon(), null, null, null, null);
         assertStatus(() -> service.publish("owner", "Ana", semPacote), HttpStatus.BAD_REQUEST);
 
         BoardDtos.CreateBoardRequest caronaComPacote = new BoardDtos.CreateBoardRequest(BoardKind.SEAT, place("A", "SP"),
-                place("B", "SP"), soon(), Fixtures.pkgRequest(), null, null);
+                place("B", "SP"), soon(), Fixtures.pkgRequest(), null, null, null);
         assertStatus(() -> service.publish("owner", "Ana", caronaComPacote), HttpStatus.BAD_REQUEST);
 
         BoardDtos.CreateBoardRequest caronaComEmpresa = new BoardDtos.CreateBoardRequest(BoardKind.SEAT, place("A", "SP"),
-                place("B", "SP"), soon(), null, UUID.randomUUID(), null);
+                place("B", "SP"), soon(), null, UUID.randomUUID(), null, null);
         assertStatus(() -> service.publish("owner", "Ana", caronaComEmpresa), HttpStatus.BAD_REQUEST);
     }
 

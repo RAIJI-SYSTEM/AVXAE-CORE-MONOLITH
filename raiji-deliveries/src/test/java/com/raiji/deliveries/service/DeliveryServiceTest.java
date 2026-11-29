@@ -150,7 +150,7 @@ class DeliveryServiceTest {
         assertStatus(() -> service.request(rideId, "s", "n", body()), HttpStatus.CONFLICT);
 
         Ride passada = ride();
-        passada.setDepartureDate(LocalDateTime.now().minusDays(1));
+        passada.setDepartureDate(LocalDateTime.now(clock).minusDays(1));
         when(rides.findById(rideId)).thenReturn(Optional.of(passada));
         assertStatus(() -> service.request(rideId, "s", "n", body()), HttpStatus.CONFLICT);
     }
