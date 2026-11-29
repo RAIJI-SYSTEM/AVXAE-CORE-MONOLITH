@@ -84,7 +84,7 @@ cd ~/Documentos/integrador-raiji/load-tests
 
 Testa o **egresso do chat para o push**: publica `message.created` no exchange
 `raiji.chat` (o caminho que o MESSAGE-SERVICE usa e que o monolito consome em
-`monolith.chat-messages`), além da ida e volta no exchange. Locust não fala
+`monolith.chat-messages.v2`), além da ida e volta no exchange. Locust não fala
 AMQP nativamente: a suíte usa `pika` e publica as métricas como
 `request_type=AMQP`, nos mesmos relatórios de `reports/`.
 

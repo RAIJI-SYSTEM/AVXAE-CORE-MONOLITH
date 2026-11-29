@@ -29,9 +29,14 @@ public class MessagingConfig {
     public static final String RIDES_EXCHANGE = "raiji.rides";
     public static final String RIDE_SYNCED = "ride.synced";
     public static final String CHAT_EXCHANGE = "raiji.chat";
-    public static final String CHAT_MESSAGES_QUEUE = "monolith.chat-messages";
+    /**
+     * "v2": a fila ganhou fila de descarte (DLQ). O RabbitMQ não deixa mudar os argumentos de uma
+     * fila que já existe, então ela nasce com outro nome em vez de brigar com a antiga
+     * ("monolith.chat-messages", que pode ser apagada à mão nos ambientes onde existir).
+     */
+    public static final String CHAT_MESSAGES_QUEUE = "monolith.chat-messages.v2";
     public static final String CHAT_DLX = "raiji.chat.dlx";
-    public static final String CHAT_MESSAGES_DLQ = "monolith.chat-messages.dlq";
+    public static final String CHAT_MESSAGES_DLQ = "monolith.chat-messages.v2.dlq";
 
     @Bean
     TopicExchange ridesExchange() {
