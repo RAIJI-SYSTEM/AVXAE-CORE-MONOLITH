@@ -123,7 +123,8 @@ export async function createUser(
   );
   expect(assigned.status(), await assigned.text()).toBe(204);
 
-  const token = await getToken(request, username, USER_PASSWORD);
+  // Login pelo e-mail: o realm usa o e-mail como nome de usuário (registrationEmailAsUsername)
+  const token = await getToken(request, `${username}@raiji.test`, USER_PASSWORD);
   return { username, password: USER_PASSWORD, sub: sub!, token };
 }
 

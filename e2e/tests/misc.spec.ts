@@ -26,8 +26,8 @@ test.describe("AVXAE-CORE-MONOLITH — empresas, fretes e pagamentos", () => {
 
     for (const path of [
       "/api/freight-requests/for-me",
-      "/api/freight-requests/nearby?lat=-23.55&lng=-46.63",
-      "/api/freight-offers/mine",
+      "/api/board/region?lat=-23.55&lng=-46.63",
+      "/api/board/offered",
     ]) {
       const response = await request.get(`${KONG}${path}`, { headers: auth(driver.token) });
       expect(response.status(), `${path}: ${await response.text()}`).toBe(200);
