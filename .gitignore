@@ -19,3 +19,18 @@ data/
 .tools/
 __pycache__/
 *.pyc
+
+
+# --- Testes de carga (tests/load — Locust) ---
+.venv/
+users.csv
+reports/
+# backups locais do .env (contêm segredos)
+.env.bak*
+
+# Relatórios agregados de testes
+reports/testes/
+
+# Resultados gerados pelos testes de carga
+tests/load/scale-results.json
+.stryker-tmp/
