@@ -35,6 +35,11 @@ on:
         description: "IP privado da máquina do monolito"
         required: true
         type: string
+      resend-from:
+        description: "Remetente dos e-mails do app (domínio verificado no Resend)"
+        required: false
+        type: string
+        default: ""
       company-test-cnpjs:
         description: "Aceita os CNPJs fantasia sem consultar a Receita (só ambiente de testes)"
         required: false
@@ -59,6 +64,8 @@ on:
       STRIPE_API_KEY:
         required: false
       STRIPE_WEBHOOK_SECRET:
+        required: false
+      RESEND_API_KEY:
         required: false
       SMOKE_USERNAME:
         required: false
@@ -162,6 +169,8 @@ jobs:
           KEYCLOAK_ADMIN_CLIENT_SECRET: ${{ secrets.KEYCLOAK_ADMIN_CLIENT_SECRET }}
           STRIPE_API_KEY: ${{ secrets.STRIPE_API_KEY }}
           STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          RESEND_FROM: ${{ inputs.resend-from }}
           BORDA_IP: ${{ inputs.borda-ip }}
           COMPANY_TEST_CNPJS: ${{ inputs.company-test-cnpjs }}
           DRIVER_VERIFICATION_SKIP: ${{ inputs.driver-verification-skip }}
@@ -170,7 +179,7 @@ jobs:
           if [[ -n "$STRIPE_API_KEY" && "$STRIPE_API_KEY" != sk_test_* ]]; then
             echo "::error::STRIPE_API_KEY precisa ser uma chave de testes (sk_test_...)"; exit 1
           fi
-          for v in DB_PASSWORD KEYCLOAK_ADMIN_CLIENT_SECRET STRIPE_API_KEY STRIPE_WEBHOOK_SECRET; do
+          for v in DB_PASSWORD KEYCLOAK_ADMIN_CLIENT_SECRET STRIPE_API_KEY STRIPE_WEBHOOK_SECRET RESEND_API_KEY RESEND_FROM; do
             [[ "${!v}" != *"'"* ]] || { echo "::error::$v não pode conter aspas simples"; exit 1; }
           done
           umask 077
@@ -181,6 +190,8 @@ jobs:
           KEYCLOAK_ADMIN_CLIENT_SECRET='$KEYCLOAK_ADMIN_CLIENT_SECRET'
           STRIPE_API_KEY='$STRIPE_API_KEY'
           STRIPE_WEBHOOK_SECRET='$STRIPE_WEBHOOK_SECRET'
+          RESEND_API_KEY='$RESEND_API_KEY'
+          RESEND_FROM='$RESEND_FROM'
           RAIJI_COMPANY_TEST_CNPJS=$COMPANY_TEST_CNPJS
           RAIJI_DRIVER_VERIFICATION_SKIP=$DRIVER_VERIFICATION_SKIP
           EOF

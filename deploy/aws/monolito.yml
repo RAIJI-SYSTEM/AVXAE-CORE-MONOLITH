@@ -47,6 +47,9 @@ services:
       # Pagamentos: só chave de testes (sk_test_), checado no deploy
       STRIPE_API_KEY: ${STRIPE_API_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      # E-mails do app (opcional): sem a chave, nada é enviado
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      RESEND_FROM: ${RESEND_FROM:-Raiji <onboarding@resend.dev>}
       # Sem S3 por enquanto: foto da CNH desligada
       DRIVER_DOCS_BUCKET: ""
       FIREBASE_CREDENTIALS_FILE: /run/secrets/raiji/firebase-service-account.json

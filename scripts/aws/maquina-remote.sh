@@ -73,6 +73,12 @@ if [[ "$MACHINE" == borda && -z "$ONLY_SERVICE" ]]; then
   for _ in $(seq 1 36); do
     if "${kcadm[@]}" config credentials --server http://localhost:8080 --realm master \
          --user admin --password "$KEYCLOAK_ADMIN_PASSWORD" >/dev/null 2>&1; then
+      # 0) login (pt-BR, roles padrão, PKCE) + Google e e-mail (Resend) se os segredos existirem.
+      #    Roda antes do passo 2, porque redefine a lista de retornos do client raiji-api.
+      KEYCLOAK_URL=http://localhost:8180 KC_ADMIN_PASSWORD="$KEYCLOAK_ADMIN_PASSWORD" \
+        GOOGLE_CLIENT_ID="${GOOGLE_CLIENT_ID:-}" GOOGLE_CLIENT_SECRET="${GOOGLE_CLIENT_SECRET:-}" \
+        RESEND_API_KEY="${RESEND_API_KEY:-}" RESEND_FROM="${RESEND_FROM:-}" \
+        ./scripts/keycloak-configure-auth.sh
       # 1) o client raiji-admin passa a usar o segredo do GitHub (o do raiji-realm.json é público)
       id="$("${kcadm[@]}" get clients -r raiji -q clientId=raiji-admin --fields id --format csv --noquotes 2>/dev/null | head -n1 | tr -d '\r')"
       [[ -n "$id" ]] && "${kcadm[@]}" update "clients/$id" -r raiji -s "secret=$KEYCLOAK_ADMIN_CLIENT_SECRET" >/dev/null
@@ -89,7 +95,7 @@ if [[ "$MACHINE" == borda && -z "$ONLY_SERVICE" ]]; then
     sleep 10
   done
   $configured || { echo "[remote] ERRO: não consegui configurar o Keycloak (KEYCLOAK_ADMIN_PASSWORD?)" >&2; exit 1; }
-  log "Keycloak configurado (segredo do raiji-admin e endereço do front)"
+  log "Keycloak configurado (login, segredo do raiji-admin e endereço do front)"
   # O kong-init gera o kong.yml com os IPs atuais; o Kong recarrega a configuração
   "${COMPOSE[@]}" up -d --force-recreate kong-init >/dev/null
   "${COMPOSE[@]}" wait kong-init >/dev/null 2>&1 || true

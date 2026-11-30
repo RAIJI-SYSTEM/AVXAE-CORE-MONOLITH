@@ -18,6 +18,7 @@ on:
       - "deploy/aws/borda.yml"
       - "deploy/aws/Caddyfile"
       - "scripts/aws/maquina*.sh"
+      - "scripts/keycloak-configure-auth.sh"
   workflow_dispatch:
     inputs:
       environment:
@@ -88,9 +89,16 @@ jobs:
           DB_PASSWORD: ${{ env.ENVIRONMENT == 'dev' && secrets.DB_PASSWORD_DEV || secrets.DB_PASSWORD_HOMOLOG }}
           KEYCLOAK_ADMIN_PASSWORD: ${{ env.ENVIRONMENT == 'dev' && secrets.KEYCLOAK_ADMIN_PASSWORD_DEV || secrets.KEYCLOAK_ADMIN_PASSWORD_HOMOLOG }}
           KEYCLOAK_ADMIN_CLIENT_SECRET: ${{ env.ENVIRONMENT == 'dev' && secrets.KEYCLOAK_ADMIN_CLIENT_SECRET_DEV || secrets.KEYCLOAK_ADMIN_CLIENT_SECRET_HOMOLOG }}
+          # Opcionais: login com Google e e-mails do Keycloak (confirmação e "esqueci a senha")
+          GOOGLE_CLIENT_ID: ${{ env.ENVIRONMENT == 'dev' && secrets.GOOGLE_CLIENT_ID_DEV || secrets.GOOGLE_CLIENT_ID_HOMOLOG }}
+          GOOGLE_CLIENT_SECRET: ${{ env.ENVIRONMENT == 'dev' && secrets.GOOGLE_CLIENT_SECRET_DEV || secrets.GOOGLE_CLIENT_SECRET_HOMOLOG }}
+          RESEND_API_KEY: ${{ env.ENVIRONMENT == 'dev' && secrets.RESEND_API_KEY_DEV || secrets.RESEND_API_KEY_HOMOLOG }}
+          RESEND_FROM: ${{ env.ENVIRONMENT == 'dev' && vars.RESEND_FROM_DEV || vars.RESEND_FROM_HOMOLOG }}
         run: |
           for v in DB_PASSWORD KEYCLOAK_ADMIN_PASSWORD KEYCLOAK_ADMIN_CLIENT_SECRET; do
             [[ -n "${!v}" ]] || { echo "::error::segredo ${v}_${ENVIRONMENT^^} não configurado"; exit 1; }
+          done
+          for v in DB_PASSWORD KEYCLOAK_ADMIN_PASSWORD KEYCLOAK_ADMIN_CLIENT_SECRET GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET RESEND_API_KEY RESEND_FROM; do
             [[ "${!v}" != *"'"* ]] || { echo "::error::$v não pode conter aspas simples"; exit 1; }
           done
           umask 077
@@ -98,6 +106,10 @@ jobs:
             echo "DB_PASSWORD='$DB_PASSWORD'"
             echo "KEYCLOAK_ADMIN_PASSWORD='$KEYCLOAK_ADMIN_PASSWORD'"
             echo "KEYCLOAK_ADMIN_CLIENT_SECRET='$KEYCLOAK_ADMIN_CLIENT_SECRET'"
+            echo "GOOGLE_CLIENT_ID='$GOOGLE_CLIENT_ID'"
+            echo "GOOGLE_CLIENT_SECRET='$GOOGLE_CLIENT_SECRET'"
+            echo "RESEND_API_KEY='$RESEND_API_KEY'"
+            echo "RESEND_FROM='$RESEND_FROM'"
             echo "PUBLIC_API_URL=$PUBLIC_API_URL"
             echo "PUBLIC_FRONT_URL=$PUBLIC_FRONT_URL"
             echo "MONOLITO_IP=$MONOLITO_IP"
@@ -110,7 +122,7 @@ jobs:
         env:
           MACHINE: borda
           SSH_PRIVATE_KEY: ${{ env.ENVIRONMENT == 'dev' && secrets.AWS_SSH_KEY_DEV || secrets.AWS_SSH_KEY_HOMOLOG }}
-          SYNC: deploy/aws/borda.yml deploy/aws/Caddyfile kong keycloak rabbitmq postgres
+          SYNC: deploy/aws/borda.yml deploy/aws/Caddyfile kong keycloak rabbitmq postgres scripts/keycloak-configure-auth.sh
           COMPOSE_FILE: deploy/aws/borda.yml
           ENV_FILE: ${{ runner.temp }}/maquina.env
         run: ./scripts/aws/maquina.sh

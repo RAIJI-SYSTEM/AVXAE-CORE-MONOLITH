@@ -105,6 +105,7 @@ Settings → Secrets and variables → Actions. Gere as senhas com
 | `PRIVATE_IP_MONOLITO_DEV` | ✔ | | |
 | `PRIVATE_IP_CHAT_DEV` | ✔ | ✔ | |
 | `STRIPE_PUBLISHABLE_KEY_DEV` (opcional, `pk_test_`) | | | ✔ |
+| `RESEND_FROM_DEV` (opcional, ex.: `Raiji <nao-responda@seudominio.com.br>`) | ✔ | | |
 | `GUARDIAN_ENABLED` (`true` liga o vigia a cada 10 min) | opcional | | |
 
 **Secrets**:
@@ -117,6 +118,11 @@ Settings → Secrets and variables → Actions. Gere as senhas com
 | `KEYCLOAK_ADMIN_PASSWORD_DEV` (admin do Keycloak) | Environment `dev` | ✔ | | |
 | `KEYCLOAK_ADMIN_CLIENT_SECRET_DEV` (client `raiji-admin`) | Environment `dev` | ✔ | | |
 | `STRIPE_API_KEY_DEV` (opcional, só `sk_test_`) | Environment `dev` | ✔ | | |
+| `GOOGLE_CLIENT_ID_DEV`, `GOOGLE_CLIENT_SECRET_DEV` (opcional: "Continuar com Google") | Environment `dev` | ✔ | | |
+| `RESEND_API_KEY_DEV` (opcional: e-mails do app e do Keycloak) | Environment `dev` | ✔ | | |
+
+Sem `RESEND_API_KEY_DEV`, nenhum e-mail sai da AWS (confirmação de e-mail e "esqueci a
+senha" ficam desligados). Sem as chaves do Google, o botão do Google não funciona lá.
 
 ### 4. Publicar, nesta ordem
 
@@ -170,3 +176,17 @@ sozinho (Let's Encrypt); só precisa de um **domínio** apontando para a borda.
    `NEXT_PUBLIC_KEYCLOAK_URL=https://api.seudominio.com.br`.
 
 Depois disso a porta 8000 deixa de ser usada (a API fica em `https://api.…`).
+
+## Login com Google
+
+O Google conversa com o **Keycloak** (não com o front). No Google Cloud Console →
+APIs e serviços:
+
+1. **Credenciais → o cliente OAuth (tipo "Aplicativo da Web") → URIs de redirecionamento
+   autorizados:** acrescente `https://api.seudominio.com.br/realms/raiji/broker/google/endpoint`
+   (mantenha o de `localhost` para o desenvolvimento).
+2. **Tela de consentimento / Branding → Domínios autorizados:** `seudominio.com.br`.
+3. Para qualquer pessoa entrar (não só os "usuários de teste"), **publique** o app na tela
+   de consentimento. Com os escopos básicos (e-mail e perfil) não precisa de verificação.
+4. Cadastre `GOOGLE_CLIENT_ID_DEV` e `GOOGLE_CLIENT_SECRET_DEV` no monolith e rode o
+  **Deploy BORDA**.
