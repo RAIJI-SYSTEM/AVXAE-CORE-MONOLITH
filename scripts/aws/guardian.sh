@@ -9,8 +9,8 @@
 #      (rollback.sh: retag + redeploy + smoke)
 #   4. Sem histórico OU rollback falhou -> exit 1 (o workflow abre Issue)
 #
-# Requer (env): ENVIRONMENT, BASE_URL; para o rollback: EC2_HOST, EC2_USER,
-#   SSH_PRIVATE_KEY, AWS_REGION_NAME, BASE_PORT, SMOKE_USERNAME/SMOKE_PASSWORD
+# Requer (env): ENVIRONMENT, BASE_URL; para o rollback: BORDA_HOST, TARGET_IP,
+#   SSH_PRIVATE_KEY, AWS_REGION_NAME, SMOKE_USERNAME/SMOKE_PASSWORD
 # Saída: 0 = saudável (ou recuperado) | 1 = irrecuperável (gera alerta)
 # =============================================================================
 set -uo pipefail

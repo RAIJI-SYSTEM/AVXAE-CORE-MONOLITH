@@ -1,7 +1,7 @@
 # =============================================================================
-# CD DEV — push na branch `develop` atualiza o ambiente de DESENVOLVIMENTO (dev)
-# na AWS. Região/portas definidos em infra/aws/aws-config.env.
-# Segredos/variáveis: ver docs/DEPLOY.md (Settings -> Environments -> dev).
+# Deploy DEV (develop -> AWS dev) — monolito. Push na `develop` publica a máquina do monolito.
+# Kong, Keycloak e RabbitMQ (máquina borda): deploy-borda.yml.
+# Variáveis e segredos: docs/DEPLOY.md.
 # =============================================================================
 name: Deploy DEV (develop -> AWS dev)
 
@@ -19,9 +19,12 @@ jobs:
     uses: ./.github/workflows/deploy.yml
     with:
       environment: dev
-      ec2-host: ${{ vars.AWS_EC2_HOST_DEV }}
+      borda-host: ${{ vars.AWS_EC2_HOST_DEV }}
+      public-api-url: ${{ vars.PUBLIC_API_URL_DEV }}
+      borda-ip: ${{ vars.PRIVATE_IP_BORDA_DEV }}
+      monolito-ip: ${{ vars.PRIVATE_IP_MONOLITO_DEV }}
       # Ambiente de testes (sem cliente final): CNPJs fantasia ligados.
-      # A verificação da CNH continua real; "true" aprova motorista sem a Infosimples.
+      # A verificação da CNH continua real; true aprova motorista sem a Infosimples.
       company-test-cnpjs: true
       driver-verification-skip: false
     secrets:
@@ -30,7 +33,6 @@ jobs:
       SSH_PRIVATE_KEY: ${{ secrets.AWS_SSH_KEY_DEV }}
       DB_PASSWORD: ${{ secrets.DB_PASSWORD_DEV }}
       KEYCLOAK_ADMIN_CLIENT_SECRET: ${{ secrets.KEYCLOAK_ADMIN_CLIENT_SECRET_DEV }}
-      KEYCLOAK_ADMIN_PASSWORD: ${{ secrets.KEYCLOAK_ADMIN_PASSWORD_DEV }}
       STRIPE_API_KEY: ${{ secrets.STRIPE_API_KEY_DEV }}
       STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET_DEV }}
       SMOKE_USERNAME: ${{ secrets.SMOKE_USERNAME_DEV }}

@@ -1,10 +1,9 @@
 # =============================================================================
-# CD SISTEMA — push na branch `main` atualiza o ambiente de HOMOLOGAÇÃO/SISTEMA
-# (homolog) na AWS. Região/portas definidos em infra/aws/aws-config.env.
-# Dica: configure "Required reviewers" no Environment `homolog` para exigir
-# aprovação manual antes do deploy do sistema (docs/DEPLOY.md).
+# Deploy HOMOLOG (main -> AWS homolog) — monolito. Push na `main` publica a máquina do monolito.
+# Kong, Keycloak e RabbitMQ (máquina borda): deploy-borda.yml.
+# Variáveis e segredos: docs/DEPLOY.md.
 # =============================================================================
-name: Deploy HOMOLOG (main -> AWS sistema)
+name: Deploy HOMOLOG (main -> AWS homolog)
 
 on:
   push:
@@ -20,14 +19,16 @@ jobs:
     uses: ./.github/workflows/deploy.yml
     with:
       environment: homolog
-      ec2-host: ${{ vars.AWS_EC2_HOST_HOMOLOG }}
+      borda-host: ${{ vars.AWS_EC2_HOST_HOMOLOG }}
+      public-api-url: ${{ vars.PUBLIC_API_URL_HOMOLOG }}
+      borda-ip: ${{ vars.PRIVATE_IP_BORDA_HOMOLOG }}
+      monolito-ip: ${{ vars.PRIVATE_IP_MONOLITO_HOMOLOG }}
     secrets:
       AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
       AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
       SSH_PRIVATE_KEY: ${{ secrets.AWS_SSH_KEY_HOMOLOG }}
       DB_PASSWORD: ${{ secrets.DB_PASSWORD_HOMOLOG }}
       KEYCLOAK_ADMIN_CLIENT_SECRET: ${{ secrets.KEYCLOAK_ADMIN_CLIENT_SECRET_HOMOLOG }}
-      KEYCLOAK_ADMIN_PASSWORD: ${{ secrets.KEYCLOAK_ADMIN_PASSWORD_HOMOLOG }}
       STRIPE_API_KEY: ${{ secrets.STRIPE_API_KEY_HOMOLOG }}
       STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET_HOMOLOG }}
       SMOKE_USERNAME: ${{ secrets.SMOKE_USERNAME_HOMOLOG }}

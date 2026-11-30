@@ -1,223 +1,212 @@
 #!/usr/bin/env bash
 # =============================================================================
-# bootstrap-aws.sh — provisiona (e MANTÉM) a infra AWS de cada ambiente.
+# bootstrap-aws.sh — cria (e mantém) a infra AWS de um ambiente do Raiji.
 #
-# Idempotente: rode de novo sempre que quiser. Lê a configuração de
-# infra/aws/aws-config.env (tipo de máquina, região, portas, AMI). Flags de
-# CLI têm precedência sobre o arquivo.
+# Três máquinas na mesma rede privada (VPC padrão):
+#   borda     Caddy (entrada pública) + front + Kong + Keycloak + RabbitMQ — IP fixo (Elastic IP)
+#   monolito  monolito + Postgres dele        — sem acesso da internet
+#   chat      chat + Mongo dele               — sem acesso da internet
+#
+# Idempotente: rode de novo quando quiser (ex.: mudou o tipo de máquina no
+# infra/aws/aws-config.env -> ele para, troca o tipo e religa).
 #
 #   ./scripts/aws/bootstrap-aws.sh --env dev
-#   ./scripts/aws/bootstrap-aws.sh --env homolog
-#   ./scripts/aws/bootstrap-aws.sh --env dev --instance-type t3.medium   # resize
 #
-# MUDOU O TIPO DE MÁQUINA no aws-config.env? Rerode o bootstrap: ele detecta
-# a diferença, para a instância, aplica o novo tipo e religa (resize automático).
-#
-# Cria (uma vez): ECR `raiji-app`, security group, key pair, IAM role (pull
-# ECR) e instância EC2 Ubuntu 24.04 com Docker+Compose via user-data.
-# No final, imprime EXATAMENTE o que configurar no GitHub (secrets/variables).
-#
-# Requer: aws cli v2 configurado com permissões de EC2/IAM/ECR.
+# Também roda no CloudShell da AWS (já vem com o aws cli e logado).
+# No final, imprime o que cadastrar no GitHub de cada repositório.
 # =============================================================================
 set -euo pipefail
 
-CONFIG_FILE="infra/aws/aws-config.env"
-CLI_ENV="" CLI_REGION="" CLI_INSTANCE_TYPE="" CLI_BASE_PORT="" CLI_KC_PORT="" CLI_AMI=""
-
+CONFIG_FILE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/infra/aws/aws-config.env"
+ENVIRONMENT="" CLI_REGION=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --env) CLI_ENV="$2"; shift 2 ;;
+    --env) ENVIRONMENT="$2"; shift 2 ;;
     --region) CLI_REGION="$2"; shift 2 ;;
-    --instance-type) CLI_INSTANCE_TYPE="$2"; shift 2 ;;
-    --base-port) CLI_BASE_PORT="$2"; shift 2 ;;
-    --kc-port) CLI_KC_PORT="$2"; shift 2 ;;
-    --ami) CLI_AMI="$2"; shift 2 ;;
     --config) CONFIG_FILE="$2"; shift 2 ;;
-    *) echo "opção inválida: $1" >&2; exit 2 ;;
+    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+    *) echo "opção desconhecida: $1" >&2; exit 2 ;;
   esac
 done
+[[ "$ENVIRONMENT" =~ ^(dev|homolog)$ ]] || { echo "use --env dev|homolog" >&2; exit 2; }
+# shellcheck source=/dev/null
+[[ -f "$CONFIG_FILE" ]] && { set -a; . "$CONFIG_FILE"; set +a; }
 
-ENVIRONMENT="$CLI_ENV"
-[[ "$ENVIRONMENT" =~ ^(dev|homolog)$ ]] || { echo "--env deve ser dev|homolog" >&2; exit 2; }
-
-# --- carrega o arquivo de configuração (fonte única) ---------------------------
-if [[ -f "$CONFIG_FILE" ]]; then
-  set -a; . "$CONFIG_FILE"; set +a
-  echo "[bootstrap] configuração carregada de $CONFIG_FILE"
-else
-  echo "[bootstrap] AVISO: $CONFIG_FILE não encontrado — usando padrões do script."
-fi
-SUFFIX="$(echo "$ENVIRONMENT" | tr '[:lower:]' '[:upper:]')"
-it_var="INSTANCE_TYPE_$SUFFIX"; bp_var="BASE_PORT_$SUFFIX"; kp_var="KC_PORT_$SUFFIX"; ami_var="AMI_$SUFFIX"
-
-REGION="${CLI_REGION:-${AWS_REGION:-us-east-1}}"
-INSTANCE_TYPE="${CLI_INSTANCE_TYPE:-${!it_var:-t3.small}}"
-BASE_PORT="${CLI_BASE_PORT:-${!bp_var:-8000}}"
-KC_PORT="${CLI_KC_PORT:-${!kp_var:-$((BASE_PORT + 180))}}"
-AMI="${CLI_AMI:-${!ami_var:-}}"
-
-KEY_NAME="raiji-${ENVIRONMENT}-key"
-REPO="raiji-app"
-ROLE="raiji-ec2-ecr-${ENVIRONMENT}"
-SG_NAME="raiji-${ENVIRONMENT}-sg"
+SUFFIX="${ENVIRONMENT^^}"
+REGION="${CLI_REGION:-${AWS_REGION:-us-east-2}}"
+type_of() { local v="INSTANCE_TYPE_${1^^}_$SUFFIX"; echo "${!v:-t3.small}"; }
+ami_var="AMI_$SUFFIX"; AMI="${!ami_var:-}"
+MACHINES=(borda monolito chat)
+REPOS=(raiji-app raiji-chat raiji-front)
+KEY_NAME="raiji-$ENVIRONMENT-key"
+KEY_FILE="$HOME/.ssh/raiji-$ENVIRONMENT-pem"
+ROLE="raiji-ec2-$ENVIRONMENT"
+SG_INTERNO="raiji-$ENVIRONMENT-interno"
+SG_PUBLICO="raiji-$ENVIRONMENT-publico"
+AWS=(aws --region "$REGION")
 log() { echo "[bootstrap:$ENVIRONMENT] $*"; }
 
-command -v aws >/dev/null || { echo "aws cli não encontrado" >&2; exit 1; }
-log "configuração: região=$REGION tipo=$INSTANCE_TYPE portas=$BASE_PORT/$KC_PORT"
+command -v aws >/dev/null || { echo "aws cli não encontrado (use o CloudShell ou instale o aws cli v2)" >&2; exit 1; }
+"${AWS[@]}" sts get-caller-identity >/dev/null || { echo "sem credenciais da AWS (rode: aws login)" >&2; exit 1; }
+log "região $REGION | borda $(type_of borda) | monolito $(type_of monolito) | chat $(type_of chat)"
 
-# --- ECR (idempotente) ----------------------------------------------------------
-if ! aws ecr describe-repositories --region "$REGION" --repository-names "$REPO" >/dev/null 2>&1; then
-  log "criando repositório ECR $REPO ..."
-  aws ecr create-repository --region "$REGION" --repository-name "$REPO" \
-    --image-scanning-configuration scanOnPush=true >/dev/null
-else
-  log "ECR $REPO já existe."
-fi
-
-# --- IAM role para a EC2 puxar imagens ------------------------------------------
-if ! aws iam get-role --role-name "$ROLE" >/dev/null 2>&1; then
-  log "criando IAM role $ROLE ..."
-  aws iam create-role --role-name "$ROLE" \
-    --assume-role-policy-document '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"ec2.amazonaws.com"},"Action":"sts:AssumeRole"}]}' >/dev/null
-  aws iam put-role-policy --role-name "$ROLE" --policy-name ecr-pull --policy-document "{
-    \"Version\": \"2012-10-17\",
-    \"Statement\": [{
-      \"Effect\": \"Allow\",
-      \"Action\": [\"ecr:GetAuthorizationToken\"],
-      \"Resource\": \"*\"
-    }, {
-      \"Effect\": \"Allow\",
-      \"Action\": [\"ecr:BatchCheckLayerAvailability\",\"ecr:GetDownloadUrlForLayer\",\"ecr:BatchGetImage\"],
-      \"Resource\": \"arn:aws:ecr:${REGION}:*:repository/${REPO}\"
-    }]
-  }"
-  aws iam create-instance-profile --instance-profile-name "$ROLE" >/dev/null
-  aws iam add-role-to-instance-profile --instance-profile-name "$ROLE" --role-name "$ROLE"
-  sleep 10
-else
-  log "IAM role $ROLE já existe."
-fi
-
-# --- Security group (cria e garante as portas do config) --------------------------
-VPC_ID="$(aws ec2 describe-vpcs --region "$REGION" \
-  --filters Name=is-default,Values=true --query 'Vpcs[0].VpcId' --output text)"
-SG_ID="$(aws ec2 describe-security-groups --region "$REGION" \
-  --filters Name=group-name,Values="$SG_NAME" --query 'SecurityGroups[0].GroupId' --output text 2>/dev/null || true)"
-if [[ -z "$SG_ID" || "$SG_ID" == "None" ]]; then
-  log "criando security group $SG_NAME (22, $BASE_PORT, $KC_PORT) ..."
-  SG_ID="$(aws ec2 create-security-group --region "$REGION" --group-name "$SG_NAME" \
-    --description "Raiji $ENVIRONMENT" --vpc-id "$VPC_ID" --query GroupId --output text)"
-  aws ec2 authorize-security-group-ingress --region "$REGION" --group-id "$SG_ID" \
-    --protocol tcp --port 22 --cidr 0.0.0.0/0 >/dev/null
-  log "AVISO: SSH (22) aberto para 0.0.0.0/0 — restrinja o CIDR em produção."
-else
-  log "security group já existe: $SG_ID"
-fi
-for P in "$BASE_PORT" "$KC_PORT"; do
-  aws ec2 authorize-security-group-ingress --region "$REGION" --group-id "$SG_ID" \
-    --protocol tcp --port "$P" --cidr 0.0.0.0/0 >/dev/null 2>&1 \
-    && log "porta $P liberada no security group" \
-    || log "porta $P já liberada"
+# --- ECR: um repositório por aplicação, guardando só as 15 imagens mais novas ------
+LIFECYCLE='{"rules":[{"rulePriority":1,"description":"guarda as 15 mais novas","selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":15},"action":{"type":"expire"}}]}'
+for repo in "${REPOS[@]}"; do
+  if ! "${AWS[@]}" ecr describe-repositories --repository-names "$repo" >/dev/null 2>&1; then
+    "${AWS[@]}" ecr create-repository --repository-name "$repo" --image-scanning-configuration scanOnPush=true >/dev/null
+    log "ECR $repo criado"
+  fi
+  "${AWS[@]}" ecr put-lifecycle-policy --repository-name "$repo" --lifecycle-policy-text "$LIFECYCLE" >/dev/null
 done
 
-# --- Key pair -----------------------------------------------------------------------
-KEY_FILE="$HOME/.ssh/raiji-${ENVIRONMENT}-pem"
-if ! aws ec2 describe-key-pairs --region "$REGION" --key-names "$KEY_NAME" >/dev/null 2>&1; then
-  log "criando key pair $KEY_NAME -> $KEY_FILE"
+# --- IAM: papel das máquinas (só baixar imagens do ECR) ------------------------------
+if ! aws iam get-role --role-name "$ROLE" >/dev/null 2>&1; then
+  aws iam create-role --role-name "$ROLE" --assume-role-policy-document \
+    '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"ec2.amazonaws.com"},"Action":"sts:AssumeRole"}]}' >/dev/null
+  aws iam create-instance-profile --instance-profile-name "$ROLE" >/dev/null
+  aws iam add-role-to-instance-profile --instance-profile-name "$ROLE" --role-name "$ROLE"
+  log "papel IAM $ROLE criado"
+  sleep 10
+fi
+aws iam put-role-policy --role-name "$ROLE" --policy-name ecr-pull --policy-document "{
+  \"Version\": \"2012-10-17\",
+  \"Statement\": [
+    {\"Effect\": \"Allow\", \"Action\": [\"ecr:GetAuthorizationToken\"], \"Resource\": \"*\"},
+    {\"Effect\": \"Allow\", \"Action\": [\"ecr:BatchCheckLayerAvailability\", \"ecr:GetDownloadUrlForLayer\", \"ecr:BatchGetImage\"],
+     \"Resource\": \"arn:aws:ecr:$REGION:*:repository/raiji-*\"}
+  ]}"
+
+# --- Rede: grupo interno (as três se falam) e grupo público (só a borda) ---------------
+VPC_ID="$("${AWS[@]}" ec2 describe-vpcs --filters Name=is-default,Values=true --query 'Vpcs[0].VpcId' --output text)"
+[[ "$VPC_ID" != None ]] || { echo "a região não tem VPC padrão" >&2; exit 1; }
+sg_id() { "${AWS[@]}" ec2 describe-security-groups --filters "Name=group-name,Values=$1" "Name=vpc-id,Values=$VPC_ID" \
+  --query 'SecurityGroups[0].GroupId' --output text 2>/dev/null; }
+allow() { "${AWS[@]}" ec2 authorize-security-group-ingress --group-id "$1" "${@:2}" >/dev/null 2>&1 || true; }
+
+SG_INT_ID="$(sg_id "$SG_INTERNO")"
+if [[ -z "$SG_INT_ID" || "$SG_INT_ID" == None ]]; then
+  SG_INT_ID="$("${AWS[@]}" ec2 create-security-group --group-name "$SG_INTERNO" --vpc-id "$VPC_ID" \
+    --description "Raiji $ENVIRONMENT: trafego entre as maquinas" --query GroupId --output text)"
+  log "grupo $SG_INTERNO criado"
+fi
+# Tudo liberado entre as máquinas do próprio grupo (Keycloak, RabbitMQ, monolito, chat, SSH pela borda)
+allow "$SG_INT_ID" --ip-permissions "IpProtocol=-1,UserIdGroupPairs=[{GroupId=$SG_INT_ID}]"
+
+SG_PUB_ID="$(sg_id "$SG_PUBLICO")"
+if [[ -z "$SG_PUB_ID" || "$SG_PUB_ID" == None ]]; then
+  SG_PUB_ID="$("${AWS[@]}" ec2 create-security-group --group-name "$SG_PUBLICO" --vpc-id "$VPC_ID" \
+    --description "Raiji $ENVIRONMENT: entrada publica da borda" --query GroupId --output text)"
+  log "grupo $SG_PUBLICO criado"
+fi
+for port in 22 80 443 8000; do allow "$SG_PUB_ID" --protocol tcp --port "$port" --cidr 0.0.0.0/0; done
+
+# --- Chave SSH ----------------------------------------------------------------------
+if ! "${AWS[@]}" ec2 describe-key-pairs --key-names "$KEY_NAME" >/dev/null 2>&1; then
   mkdir -p "$HOME/.ssh"
-  aws ec2 create-key-pair --region "$REGION" --key-name "$KEY_NAME" \
-    --query 'KeyMaterial' --output text > "$KEY_FILE"
+  "${AWS[@]}" ec2 create-key-pair --key-name "$KEY_NAME" --query KeyMaterial --output text > "$KEY_FILE"
   chmod 600 "$KEY_FILE"
-else
-  log "key pair $KEY_NAME já existe (use a .pem salva anteriormente)."
+  log "chave SSH criada em $KEY_FILE (guarde: a AWS não mostra de novo)"
 fi
 
-# --- AMI ----------------------------------------------------------------------------
-if [[ -z "$AMI" ]]; then
-  AMI="$(aws ssm get-parameters --region "$REGION" \
-    --names /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id \
-    --query 'Parameters[0].Value' --output text)"
-fi
-
+# --- Ubuntu 24.04 + Docker; 2 GB de swap evitam que a máquina trave sem memória ------
+[[ -n "$AMI" ]] || AMI="$("${AWS[@]}" ssm get-parameters \
+  --names /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id \
+  --query 'Parameters[0].Value' --output text)"
 USER_DATA='#!/bin/bash
 set -euxo pipefail
+fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+echo "/swapfile none swap sw 0 0" >> /etc/fstab
 apt-get update -y
-apt-get install -y docker.io docker-compose-v2 awscli curl jq
+apt-get install -y docker.io docker-compose-v2 curl jq
+snap install aws-cli --classic
 systemctl enable --now docker
 usermod -aG docker ubuntu
-mkdir -p /opt/raiji
-chown -R ubuntu:ubuntu /opt/raiji'
+mkdir -p /opt/raiji && chown -R ubuntu:ubuntu /opt/raiji'
 
-# --- Instância: cria, ou REDIMENSIONA se o tipo mudou no config --------------------
-EXISTING="$(aws ec2 describe-instances --region "$REGION" \
-  --filters "Name=tag:RaijiEnv,Values=$ENVIRONMENT" "Name=instance-state-name,Values=running,stopped,pending" \
-  --query 'Reservations[0].Instances[0].InstanceId' --output text 2>/dev/null || true)"
+instance_of() { "${AWS[@]}" ec2 describe-instances \
+  --filters "Name=tag:RaijiEnv,Values=$ENVIRONMENT" "Name=tag:RaijiMachine,Values=$1" \
+            "Name=instance-state-name,Values=pending,running,stopping,stopped" \
+  --query 'Reservations[0].Instances[0].InstanceId' --output text 2>/dev/null; }
+field() { "${AWS[@]}" ec2 describe-instances --instance-ids "$1" --query "Reservations[0].Instances[0].$2" --output text; }
 
-if [[ -n "$EXISTING" && "$EXISTING" != "None" ]]; then
-  CURRENT_TYPE="$(aws ec2 describe-instances --region "$REGION" --instance-ids "$EXISTING" \
-    --query 'Reservations[0].Instances[0].InstanceType' --output text)"
-  STATE="$(aws ec2 describe-instances --region "$REGION" --instance-ids "$EXISTING" \
-    --query 'Reservations[0].Instances[0].State.Name' --output text)"
-  log "instância existente: $EXISTING ($CURRENT_TYPE, $STATE)"
-
-  if [[ "$CURRENT_TYPE" != "$INSTANCE_TYPE" ]]; then
-    log "ALTERANDO tipo de máquina: $CURRENT_TYPE -> $INSTANCE_TYPE ..."
-    if [[ "$STATE" == "running" || "$STATE" == "pending" ]]; then
-      aws ec2 wait instance-running --region "$REGION" --instance-ids "$EXISTING" 2>/dev/null || true
-      aws ec2 stop-instances --region "$REGION" --instance-ids "$EXISTING" >/dev/null
-      aws ec2 wait instance-stopped --region "$REGION" --instance-ids "$EXISTING"
+declare -A ID PRIV
+for m in "${MACHINES[@]}"; do
+  type="$(type_of "$m")"
+  sgs=("$SG_INT_ID"); [[ "$m" == borda ]] && sgs+=("$SG_PUB_ID")
+  id="$(instance_of "$m")"
+  if [[ -z "$id" || "$id" == None ]]; then
+    log "criando máquina $m ($type) ..."
+    id="$("${AWS[@]}" ec2 run-instances --image-id "$AMI" --instance-type "$type" --key-name "$KEY_NAME" \
+      --security-group-ids "${sgs[@]}" --iam-instance-profile Name="$ROLE" \
+      --block-device-mappings 'DeviceName=/dev/sda1,Ebs={VolumeSize=20,VolumeType=gp3}' \
+      --metadata-options HttpTokens=required \
+      --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=raiji-$ENVIRONMENT-$m},{Key=RaijiEnv,Value=$ENVIRONMENT},{Key=RaijiMachine,Value=$m}]" \
+      --user-data "$USER_DATA" --query 'Instances[0].InstanceId' --output text)"
+  else
+    current="$(field "$id" InstanceType)"
+    if [[ "$current" != "$type" ]]; then
+      log "trocando $m de $current para $type (para, troca e religa) ..."
+      "${AWS[@]}" ec2 stop-instances --instance-ids "$id" >/dev/null
+      "${AWS[@]}" ec2 wait instance-stopped --instance-ids "$id"
+      "${AWS[@]}" ec2 modify-instance-attribute --instance-id "$id" --instance-type "{\"Value\":\"$type\"}"
     fi
-    aws ec2 modify-instance-attribute --region "$REGION" --instance-id "$EXISTING" \
-      --instance-type "{\"Value\": \"$INSTANCE_TYPE\"}"
-    aws ec2 start-instances --region "$REGION" --instance-ids "$EXISTING" >/dev/null
-    aws ec2 wait instance-running --region "$REGION" --instance-ids "$EXISTING"
-    log "resize concluído: $INSTANCE_TYPE"
+    [[ "$(field "$id" State.Name)" == stopped ]] && "${AWS[@]}" ec2 start-instances --instance-ids "$id" >/dev/null
+    log "máquina $m já existe: $id"
   fi
+  ID[$m]="$id"
+done
+"${AWS[@]}" ec2 wait instance-running --instance-ids "${ID[@]}"
+for m in "${MACHINES[@]}"; do PRIV[$m]="$(field "${ID[$m]}" PrivateIpAddress)"; done
 
-  IP="$(aws ec2 describe-instances --region "$REGION" --instance-ids "$EXISTING" \
-    --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)"
-else
-  log "lançando instância $INSTANCE_TYPE (AMI $AMI) ..."
-  ID="$(aws ec2 run-instances --region "$REGION" --image-id "$AMI" \
-    --instance-type "$INSTANCE_TYPE" --key-name "$KEY_NAME" \
-    --security-group-ids "$SG_ID" --iam-instance-profile Name="$ROLE" \
-    --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=raiji-$ENVIRONMENT},{Key=RaijiEnv,Value=$ENVIRONMENT}]" \
-    --user-data "$USER_DATA" \
-    --query 'Instances[0].InstanceId' --output text)"
-  log "aguardando a instância $ID ficar running ..."
-  aws ec2 wait instance-running --region "$REGION" --instance-ids "$ID"
-  IP="$(aws ec2 describe-instances --region "$REGION" --instance-ids "$ID" \
-    --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)"
+# --- IP público fixo para a borda (não muda ao desligar/religar) -----------------------
+EIP_ALLOC="$("${AWS[@]}" ec2 describe-addresses --filters "Name=tag:RaijiEnv,Values=$ENVIRONMENT" \
+  --query 'Addresses[0].AllocationId' --output text 2>/dev/null || true)"
+if [[ -z "$EIP_ALLOC" || "$EIP_ALLOC" == None ]]; then
+  EIP_ALLOC="$("${AWS[@]}" ec2 allocate-address --domain vpc \
+    --tag-specifications "ResourceType=elastic-ip,Tags=[{Key=Name,Value=raiji-$ENVIRONMENT-borda},{Key=RaijiEnv,Value=$ENVIRONMENT}]" \
+    --query AllocationId --output text)"
+  log "IP fixo da borda reservado"
 fi
+"${AWS[@]}" ec2 associate-address --allocation-id "$EIP_ALLOC" --instance-id "${ID[borda]}" >/dev/null
+BORDA_IP_PUBLICO="$("${AWS[@]}" ec2 describe-addresses --allocation-ids "$EIP_ALLOC" --query 'Addresses[0].PublicIp' --output text)"
 
-SUFIXO="$SUFFIX"
 cat <<FIM
 
-============================================================
- Bootstrap $ENVIRONMENT concluído!
-============================================================
- Config em uso: $CONFIG_FILE (edite-o para mudar tipo de
- máquina/região/portas e rerode este script).
+==========================================================================
+ Infra "$ENVIRONMENT" pronta na região $REGION
+==========================================================================
+ borda     ${ID[borda]}  público $BORDA_IP_PUBLICO  privado ${PRIV[borda]}
+ monolito  ${ID[monolito]}  privado ${PRIV[monolito]}
+ chat      ${ID[chat]}  privado ${PRIV[chat]}
 
- URL do ambiente: http://$IP:$BASE_PORT
+ As máquinas novas levam ~3-5 min instalando o Docker.
+ Teste: ssh -i $KEY_FILE ubuntu@$BORDA_IP_PUBLICO 'docker --version'
 
- Configure no GitHub (Settings -> Secrets and variables -> Actions):
+ Endereços (sem domínio, HTTP):  app  http://$BORDA_IP_PUBLICO
+                                 API  http://$BORDA_IP_PUBLICO:8000
 
- [Variables] (aba Variables)
-   AWS_EC2_HOST_$SUFIXO = $IP
+ ---- GitHub: Variables (Settings -> Secrets and variables -> Actions) ----
+ Nos TRÊS repositórios (monolith, chat e front):
+   AWS_EC2_HOST_$SUFFIX        = $BORDA_IP_PUBLICO
+   PUBLIC_API_URL_$SUFFIX      = http://$BORDA_IP_PUBLICO:8000
+ No monolith e no front:
+   PUBLIC_FRONT_URL_$SUFFIX    = http://$BORDA_IP_PUBLICO
+ No monolith e no chat:
+   PRIVATE_IP_BORDA_$SUFFIX    = ${PRIV[borda]}
+ No monolith:
+   PRIVATE_IP_MONOLITO_$SUFFIX = ${PRIV[monolito]}
+   PRIVATE_IP_CHAT_$SUFFIX     = ${PRIV[chat]}
+ No chat:
+   PRIVATE_IP_CHAT_$SUFFIX     = ${PRIV[chat]}
 
- [Secrets] (aba Secrets — repositório)
-   AWS_ACCESS_KEY_ID               = <IAM user p/ Actions>
-   AWS_SECRET_ACCESS_KEY           = <IAM user p/ Actions>
+ Tabela completa: docs/DEPLOY.md
 
- [Secrets] (Environment '$ENVIRONMENT' — Settings -> Environments)
-   AWS_SSH_KEY_$SUFIXO             = conteúdo de $KEY_FILE
-   DB_PASSWORD_$SUFIXO             = <senha forte do banco>
-   KEYCLOAK_ADMIN_CLIENT_SECRET_$SUFIXO = <segredo do client raiji-admin>
-   SMOKE_USERNAME_$SUFIXO          = teste            (opcional)
-   SMOKE_PASSWORD_$SUFIXO          = <senha do usuário de smoke> (opcional)
-
- A instância nova precisa de ~2-5 min para instalar Docker (user-data).
- Teste: ssh -i $KEY_FILE ubuntu@$IP 'docker --version'
-============================================================
+ ---- GitHub: Secrets (nos três repositórios) ----
+   AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY  (usuário IAM do GitHub, docs/DEPLOY.md)
+   Environment "$ENVIRONMENT" -> AWS_SSH_KEY_$SUFFIX = conteúdo de $KEY_FILE
+ Só no monolith (Environment "$ENVIRONMENT"):
+   DB_PASSWORD_$SUFFIX, KEYCLOAK_ADMIN_PASSWORD_$SUFFIX,
+   KEYCLOAK_ADMIN_CLIENT_SECRET_$SUFFIX, STRIPE_API_KEY_$SUFFIX (opcional, sk_test_)
+==========================================================================
 FIM

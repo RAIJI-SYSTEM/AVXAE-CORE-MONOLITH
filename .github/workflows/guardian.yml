@@ -5,8 +5,9 @@
 #   2) falhou? reconfirma após GUARDIAN_RECHECK_DELAY (evita falso positivo)
 #   3) falha confirmada + existe <env>-previous -> ROLLBACK AUTOMÁTICO
 #   4) sem histórico ou rollback falhou -> abre ISSUE de alerta no repositório
-# Cada ambiente usa o MESMO concurrency group do deploy (deploy-dev /
-# deploy-homolog): o Guardian nunca concorre com um deploy em andamento.
+# Desligado até a variable GUARDIAN_ENABLED=true (máquinas paradas para economizar
+# créditos não geram alerta). Usa o MESMO concurrency group do deploy do monolito
+# (deploy-monolito-<env>): o Guardian nunca concorre com um deploy em andamento.
 # =============================================================================
 name: Guardian (smoke contínuo + rollback automático)
 
@@ -31,11 +32,11 @@ jobs:
     name: Guardian · dev
     if: >-
       (github.event_name == 'schedule' || inputs.environment == 'all' || inputs.environment == 'dev')
-      && vars.AWS_EC2_HOST_DEV != ''
+      && vars.AWS_EC2_HOST_DEV != '' && vars.GUARDIAN_ENABLED == 'true'
     runs-on: ubuntu-latest
     environment: dev
     concurrency:
-      group: deploy-dev
+      group: deploy-monolito-dev
       cancel-in-progress: false
     steps:
       - name: Checkout
@@ -46,9 +47,8 @@ jobs:
           set -a; . infra/aws/aws-config.env; set +a
           {
             echo "ENVIRONMENT=dev"
-            echo "AWS_REGION_NAME=${AWS_REGION:-us-east-1}"
-            echo "BASE_PORT=${BASE_PORT_DEV}"
-            echo "BASE_URL=http://${{ vars.AWS_EC2_HOST_DEV }}:${BASE_PORT_DEV}"
+            echo "AWS_REGION_NAME=${AWS_REGION:?}"
+            echo "BASE_URL=${{ vars.PUBLIC_API_URL_DEV }}"
           } >> "$GITHUB_ENV"
 
       - name: Credenciais AWS
@@ -60,8 +60,8 @@ jobs:
 
       - name: Smoke contínuo + rollback automático (guardian.sh)
         env:
-          EC2_HOST: ${{ vars.AWS_EC2_HOST_DEV }}
-          EC2_USER: ubuntu
+          BORDA_HOST: ${{ vars.AWS_EC2_HOST_DEV }}
+          TARGET_IP: ${{ vars.PRIVATE_IP_MONOLITO_DEV }}
           SSH_PRIVATE_KEY: ${{ secrets.AWS_SSH_KEY_DEV }}
           SMOKE_USERNAME: ${{ secrets.SMOKE_USERNAME_DEV || 'teste' }}
           SMOKE_PASSWORD: ${{ secrets.SMOKE_PASSWORD_DEV || 'teste123' }}
@@ -103,11 +103,11 @@ jobs:
     name: Guardian · homolog
     if: >-
       (github.event_name == 'schedule' || inputs.environment == 'all' || inputs.environment == 'homolog')
-      && vars.AWS_EC2_HOST_HOMOLOG != ''
+      && vars.AWS_EC2_HOST_HOMOLOG != '' && vars.GUARDIAN_ENABLED == 'true'
     runs-on: ubuntu-latest
     environment: homolog
     concurrency:
-      group: deploy-homolog
+      group: deploy-monolito-homolog
       cancel-in-progress: false
     steps:
       - name: Checkout
@@ -118,9 +118,8 @@ jobs:
           set -a; . infra/aws/aws-config.env; set +a
           {
             echo "ENVIRONMENT=homolog"
-            echo "AWS_REGION_NAME=${AWS_REGION:-us-east-1}"
-            echo "BASE_PORT=${BASE_PORT_HOMOLOG}"
-            echo "BASE_URL=http://${{ vars.AWS_EC2_HOST_HOMOLOG }}:${BASE_PORT_HOMOLOG}"
+            echo "AWS_REGION_NAME=${AWS_REGION:?}"
+            echo "BASE_URL=${{ vars.PUBLIC_API_URL_HOMOLOG }}"
           } >> "$GITHUB_ENV"
 
       - name: Credenciais AWS
@@ -132,8 +131,8 @@ jobs:
 
       - name: Smoke contínuo + rollback automático (guardian.sh)
         env:
-          EC2_HOST: ${{ vars.AWS_EC2_HOST_HOMOLOG }}
-          EC2_USER: ubuntu
+          BORDA_HOST: ${{ vars.AWS_EC2_HOST_HOMOLOG }}
+          TARGET_IP: ${{ vars.PRIVATE_IP_MONOLITO_HOMOLOG }}
           SSH_PRIVATE_KEY: ${{ secrets.AWS_SSH_KEY_HOMOLOG }}
           SMOKE_USERNAME: ${{ secrets.SMOKE_USERNAME_HOMOLOG || 'teste' }}
           SMOKE_PASSWORD: ${{ secrets.SMOKE_PASSWORD_HOMOLOG || 'teste123' }}

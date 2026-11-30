@@ -1,0 +1,121 @@
+# =============================================================================
+# Deploy da máquina BORDA: Caddy (entrada pública), Kong, Keycloak, RabbitMQ.
+# (O front também roda nela, mas é publicado pelo repositório do front.)
+#
+# Roda sozinho quando a configuração deles muda na develop, ou pelo botão
+# "Run workflow" (necessário no primeiro deploy, antes do monolito e do chat).
+# =============================================================================
+name: Deploy BORDA (Kong, Keycloak, RabbitMQ)
+
+on:
+  push:
+    branches: [develop]
+    paths:
+      - "kong/**"
+      - "keycloak/**"
+      - "rabbitmq/**"
+      - "postgres/**"
+      - "deploy/aws/borda.yml"
+      - "deploy/aws/Caddyfile"
+      - "scripts/aws/maquina*.sh"
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Ambiente"
+        required: true
+        default: dev
+        type: choice
+        options: [dev, homolog]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-borda-${{ inputs.environment || 'dev' }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy borda (${{ inputs.environment || 'dev' }})
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment || 'dev' }}
+    env:
+      ENVIRONMENT: ${{ inputs.environment || 'dev' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Variáveis do ambiente
+        id: vars
+        run: |
+          set -a; . infra/aws/aws-config.env; set +a
+          echo "AWS_REGION_NAME=${AWS_REGION:?}" >> "$GITHUB_ENV"
+          if [[ "$ENVIRONMENT" == dev ]]; then
+            cat >> "$GITHUB_ENV" <<EOF
+          BORDA_HOST=${{ vars.AWS_EC2_HOST_DEV }}
+          PUBLIC_API_URL=${{ vars.PUBLIC_API_URL_DEV }}
+          PUBLIC_FRONT_URL=${{ vars.PUBLIC_FRONT_URL_DEV }}
+          MONOLITO_IP=${{ vars.PRIVATE_IP_MONOLITO_DEV }}
+          CHAT_IP=${{ vars.PRIVATE_IP_CHAT_DEV }}
+          FRONT_SITE=${{ vars.FRONT_SITE_DEV || ':80' }}
+          API_SITE=${{ vars.API_SITE_DEV || ':8000' }}
+          EOF
+          else
+            cat >> "$GITHUB_ENV" <<EOF
+          BORDA_HOST=${{ vars.AWS_EC2_HOST_HOMOLOG }}
+          PUBLIC_API_URL=${{ vars.PUBLIC_API_URL_HOMOLOG }}
+          PUBLIC_FRONT_URL=${{ vars.PUBLIC_FRONT_URL_HOMOLOG }}
+          MONOLITO_IP=${{ vars.PRIVATE_IP_MONOLITO_HOMOLOG }}
+          CHAT_IP=${{ vars.PRIVATE_IP_CHAT_HOMOLOG }}
+          FRONT_SITE=${{ vars.FRONT_SITE_HOMOLOG || ':80' }}
+          API_SITE=${{ vars.API_SITE_HOMOLOG || ':8000' }}
+          EOF
+          fi
+
+      - name: Conferir variáveis
+        run: |
+          for v in BORDA_HOST PUBLIC_API_URL PUBLIC_FRONT_URL MONOLITO_IP CHAT_IP; do
+            [[ -n "${!v}" ]] || { echo "::error::variável $v do ambiente $ENVIRONMENT não configurada (docs/DEPLOY.md)"; exit 1; }
+          done
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION_NAME }}
+
+      - name: Montar o .env da borda
+        env:
+          DB_PASSWORD: ${{ env.ENVIRONMENT == 'dev' && secrets.DB_PASSWORD_DEV || secrets.DB_PASSWORD_HOMOLOG }}
+          KEYCLOAK_ADMIN_PASSWORD: ${{ env.ENVIRONMENT == 'dev' && secrets.KEYCLOAK_ADMIN_PASSWORD_DEV || secrets.KEYCLOAK_ADMIN_PASSWORD_HOMOLOG }}
+          KEYCLOAK_ADMIN_CLIENT_SECRET: ${{ env.ENVIRONMENT == 'dev' && secrets.KEYCLOAK_ADMIN_CLIENT_SECRET_DEV || secrets.KEYCLOAK_ADMIN_CLIENT_SECRET_HOMOLOG }}
+        run: |
+          for v in DB_PASSWORD KEYCLOAK_ADMIN_PASSWORD KEYCLOAK_ADMIN_CLIENT_SECRET; do
+            [[ -n "${!v}" ]] || { echo "::error::segredo ${v}_${ENVIRONMENT^^} não configurado"; exit 1; }
+            [[ "${!v}" != *"'"* ]] || { echo "::error::$v não pode conter aspas simples"; exit 1; }
+          done
+          umask 077
+          {
+            echo "DB_PASSWORD='$DB_PASSWORD'"
+            echo "KEYCLOAK_ADMIN_PASSWORD='$KEYCLOAK_ADMIN_PASSWORD'"
+            echo "KEYCLOAK_ADMIN_CLIENT_SECRET='$KEYCLOAK_ADMIN_CLIENT_SECRET'"
+            echo "PUBLIC_API_URL=$PUBLIC_API_URL"
+            echo "PUBLIC_FRONT_URL=$PUBLIC_FRONT_URL"
+            echo "MONOLITO_IP=$MONOLITO_IP"
+            echo "CHAT_IP=$CHAT_IP"
+            echo "FRONT_SITE=$FRONT_SITE"
+            echo "API_SITE=$API_SITE"
+          } > "$RUNNER_TEMP/maquina.env"
+
+      - name: Deploy (scripts/aws/maquina.sh)
+        env:
+          MACHINE: borda
+          SSH_PRIVATE_KEY: ${{ env.ENVIRONMENT == 'dev' && secrets.AWS_SSH_KEY_DEV || secrets.AWS_SSH_KEY_HOMOLOG }}
+          SYNC: deploy/aws/borda.yml deploy/aws/Caddyfile kong keycloak rabbitmq postgres
+          COMPOSE_FILE: deploy/aws/borda.yml
+          ENV_FILE: ${{ runner.temp }}/maquina.env
+        run: ./scripts/aws/maquina.sh
+
+      - name: Conferir de fora (realm pela URL pública)
+        run: ./scripts/smoke-test.sh --check realm --retries 18 --retry-delay 10
+        env:
+          BASE_URL: ${{ env.PUBLIC_API_URL }}

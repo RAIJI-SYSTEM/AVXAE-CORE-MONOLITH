@@ -1,0 +1,11 @@
+# Entrada pública da máquina borda.
+# Sem domínio: FRONT_SITE=:80 e API_SITE=:8000 (HTTP pelo IP).
+# Com domínio: FRONT_SITE=app.seudominio.com e API_SITE=api.seudominio.com
+#   -> o Caddy pede e renova os certificados HTTPS sozinho (Let's Encrypt).
+{$FRONT_SITE} {
+	reverse_proxy front:3000
+}
+
+{$API_SITE} {
+	reverse_proxy kong:8000
+}

@@ -1,0 +1,145 @@
+# =============================================================================
+# Máquina BORDA (AWS): a infraestrutura comum e a única entrada pública.
+#   Caddy (portas públicas; HTTPS quando houver domínio) -> front e Kong
+#   Keycloak (+ Postgres dele), RabbitMQ
+# Monolito e chat ficam em outras máquinas e são alcançados pelos IPs privados
+# (MONOLITO_IP, CHAT_IP). Valores no .env gravado pelo deploy (scripts/aws/maquina.sh).
+# =============================================================================
+name: raiji-borda
+services:
+  caddy:
+    image: caddy:2.8-alpine
+    container_name: raiji-caddy
+    environment:
+      # IP: ":80" e ":8000" (HTTP). Com domínio: "app.seudominio.com" e "api.seudominio.com" (HTTPS automático)
+      FRONT_SITE: ${FRONT_SITE:-:80}
+      API_SITE: ${API_SITE:-:8000}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "8000:8000"
+    volumes:
+      - ./deploy/aws/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    restart: unless-stopped
+
+  front:
+    image: ${ECR_REGISTRY:-local}/raiji-front:${FRONT_IMAGE_TAG:-none}
+    container_name: raiji-front
+    profiles: ["front"]          # ligado pelo deploy depois que existir imagem do front
+    environment:
+      RAIJI_GATEWAY_URL: http://kong:8000
+    restart: unless-stopped
+
+  keycloak-db:
+    build:
+      context: ./postgres
+      dockerfile: Dockerfile.postgres
+    container_name: raiji-keycloak-db
+    environment:
+      POSTGRES_USER: raiji
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD obrigatório}
+      POSTGRES_DB: raiji_keycloak
+    volumes:
+      - keycloak-db:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U raiji -d raiji_keycloak"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  keycloak:
+    build:
+      context: ./keycloak
+      dockerfile: Dockerfile.keycloak
+    container_name: raiji-keycloak
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?KEYCLOAK_ADMIN_PASSWORD obrigatório}
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://keycloak-db:5432/raiji_keycloak
+      KC_DB_USERNAME: raiji
+      KC_DB_PASSWORD: ${DB_PASSWORD}
+      KC_HOSTNAME: ${PUBLIC_API_URL:?PUBLIC_API_URL obrigatório}
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_PROXY_HEADERS: xforwarded
+      KC_HTTP_ENABLED: "true"
+      RABBITMQ_URI: amqp://raiji:raiji123@rabbitmq:5672
+      RABBITMQ_USERS_EXCHANGE: raiji.users
+    # Monolito e chat buscam as chaves e usam a API admin pelo IP privado (security group só interno)
+    ports:
+      - "8180:8080"
+    restart: unless-stopped
+    depends_on:
+      keycloak-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  rabbitmq:
+    build:
+      context: ./rabbitmq
+      dockerfile: Dockerfile.rabbitmq
+    container_name: raiji-rabbitmq
+    hostname: rabbitmq
+    # Monolito e chat publicam/consomem pelo IP privado (security group só interno)
+    ports:
+      - "5672:5672"
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+
+  kong-init:
+    image: alpine:3.20
+    container_name: raiji-kong-init
+    environment:
+      PUBLIC_BASE_URL: ${PUBLIC_API_URL}
+      KC_INTERNAL_URL: http://keycloak:8080
+      APP_URL: http://${MONOLITO_IP:?MONOLITO_IP obrigatório}:8080
+      CHAT_URL: http://${CHAT_IP:?CHAT_IP obrigatório}:3000
+      # Sem S3 por enquanto: a rota de mídia responde erro (chat só com texto)
+      S3_URL: ${S3_URL:-http://127.0.0.1:9}
+      KC_REALM: raiji
+    volumes:
+      - ./kong:/kong:ro
+      - kong-config:/out
+    command: ["sh", "/kong/render-config.sh"]
+    restart: "no"
+    depends_on:
+      - keycloak
+
+  kong:
+    image: kong:3.7
+    container_name: raiji-kong
+    environment:
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /kong/declarative/kong.yml
+      KONG_PROXY_LISTEN: "0.0.0.0:8000"
+      KONG_ADMIN_LISTEN: "127.0.0.1:8001"
+      KONG_PROXY_ACCESS_LOG: /dev/stdout
+      KONG_PROXY_ERROR_LOG: /dev/stderr
+    volumes:
+      - kong-config:/kong/declarative:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "kong", "health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    depends_on:
+      kong-init:
+        condition: service_completed_successfully
+
+volumes:
+  caddy-data:
+  caddy-config:
+  keycloak-db:
+  rabbitmq-data:
+  kong-config:

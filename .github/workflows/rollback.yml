@@ -1,9 +1,6 @@
 # =============================================================================
-# Rollback MANUAL — Actions -> "Rollback (manual)" -> Run workflow -> ambiente.
-# Faz: retag <env>-previous -> <env>-current no ECR + redeploy na EC2 + smoke.
-# Região/portas lidas de infra/aws/aws-config.env (fonte única).
-# Se NÃO existir versão anterior: para o app (não serve versão quebrada) e
-# falha com mensagem clara.
+# Rollback manual do MONOLITO: volta para a imagem anterior (<env>-previous).
+# Actions -> "Rollback (manual)" -> Run workflow -> ambiente.
 # =============================================================================
 name: Rollback (manual)
 
@@ -25,51 +22,29 @@ jobs:
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment }}
     concurrency:
-      group: deploy-${{ inputs.environment }}
+      group: deploy-monolito-${{ inputs.environment }}
       cancel-in-progress: false
+    env:
+      ENVIRONMENT: ${{ inputs.environment }}
+      BORDA_HOST: ${{ inputs.environment == 'dev' && vars.AWS_EC2_HOST_DEV || vars.AWS_EC2_HOST_HOMOLOG }}
+      TARGET_IP: ${{ inputs.environment == 'dev' && vars.PRIVATE_IP_MONOLITO_DEV || vars.PRIVATE_IP_MONOLITO_HOMOLOG }}
+      BASE_URL: ${{ inputs.environment == 'dev' && vars.PUBLIC_API_URL_DEV || vars.PUBLIC_API_URL_HOMOLOG }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Ler configuração AWS (infra/aws/aws-config.env)
-        env:
-          AMBIENTE: ${{ inputs.environment }}
+      - uses: actions/checkout@v4
+      - name: Região (infra/aws/aws-config.env)
         run: |
           set -a; . infra/aws/aws-config.env; set +a
-          SUFFIX="$(echo "$AMBIENTE" | tr '[:lower:]' '[:upper:]')"
-          bp_var="BASE_PORT_$SUFFIX"
-          BASE_PORT_VALUE="${!bp_var:?BASE_PORT_$SUFFIX não definido em infra/aws/aws-config.env}"
-          {
-            echo "ENVIRONMENT=$AMBIENTE"
-            echo "AWS_REGION_NAME=${AWS_REGION:-us-east-1}"
-            echo "BASE_PORT=$BASE_PORT_VALUE"
-          } >> "$GITHUB_ENV"
-
-      - name: Definir host do ambiente
-        env:
-          AMBIENTE: ${{ inputs.environment }}
-        run: |
-          if [[ "$AMBIENTE" == "dev" ]]; then
-            HOST="${{ vars.AWS_EC2_HOST_DEV }}"
-          else
-            HOST="${{ vars.AWS_EC2_HOST_HOMOLOG }}"
-          fi
-          [[ -n "$HOST" ]] || { echo "::error::variável AWS_EC2_HOST_$AMBIENTE não configurada"; exit 1; }
-          {
-            echo "EC2_HOST=$HOST"
-            echo "BASE_URL=http://$HOST:$BASE_PORT"
-          } >> "$GITHUB_ENV"
-
-      - name: Credenciais AWS
-        uses: aws-actions/configure-aws-credentials@v4
+          echo "AWS_REGION_NAME=${AWS_REGION:?}" >> "$GITHUB_ENV"
+          for v in BORDA_HOST TARGET_IP BASE_URL; do
+            [[ -n "${!v}" ]] || { echo "::error::variável $v do ambiente não configurada (docs/DEPLOY.md)"; exit 1; }
+          done
+      - uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ env.AWS_REGION_NAME }}
-
-      - name: Rollback (retag da imagem anterior + redeploy + smoke)
+      - name: Rollback (scripts/aws/rollback.sh)
         env:
-          EC2_USER: ubuntu
           SSH_PRIVATE_KEY: ${{ inputs.environment == 'dev' && secrets.AWS_SSH_KEY_DEV || secrets.AWS_SSH_KEY_HOMOLOG }}
           SMOKE_USERNAME: ${{ inputs.environment == 'dev' && secrets.SMOKE_USERNAME_DEV || secrets.SMOKE_USERNAME_HOMOLOG }}
           SMOKE_PASSWORD: ${{ inputs.environment == 'dev' && secrets.SMOKE_PASSWORD_DEV || secrets.SMOKE_PASSWORD_HOMOLOG }}
