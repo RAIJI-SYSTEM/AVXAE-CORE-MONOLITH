@@ -9,6 +9,9 @@ _format_version: "3.0"
 # substituindo:
 #   __KC_ISSUER__      -> ${PUBLIC_BASE_URL}/realms/raiji  (claim "iss")
 #   __KC_PUBLIC_KEY__  -> chave RSA pública do realm (PEM)
+#   marcadores de destino (monolito, chat, S3 e Keycloak) -> APP_URL, CHAT_URL,
+#     S3_URL e KC_INTERNAL_URL. Padrão: nomes da rede do compose; com os
+#     serviços em máquinas separadas, o endereço privado de cada uma.
 # ============================================================================
 
 # ----------------------------------------------------------------------------
@@ -30,7 +33,7 @@ services:
   # Backend Spring Boot
   # -------------------------------------------------------------------------
   - name: raiji-app
-    url: http://app:8080
+    url: __APP_URL__
     connect_timeout: 60000
     write_timeout: 60000
     read_timeout: 60000
@@ -69,7 +72,7 @@ services:
   # Sobe com: docker compose --profile chat up
   # -------------------------------------------------------------------------
   - name: raiji-chat
-    url: http://chat:3000
+    url: __CHAT_URL__
     connect_timeout: 60000
     write_timeout: 60000
     read_timeout: 60000
@@ -111,7 +114,7 @@ services:
   # Em produção o app fala direto com o S3 da AWS.
   # -------------------------------------------------------------------------
   - name: raiji-media
-    url: http://rustfs:9000
+    url: __S3_URL__
     connect_timeout: 60000
     write_timeout: 60000
     read_timeout: 60000
@@ -128,7 +131,7 @@ services:
   # (ligada só em 127.0.0.1 no ambiente local).
   # -------------------------------------------------------------------------
   - name: raiji-keycloak
-    url: http://keycloak:8080
+    url: __KC_URL__
     connect_timeout: 60000
     write_timeout: 60000
     read_timeout: 60000

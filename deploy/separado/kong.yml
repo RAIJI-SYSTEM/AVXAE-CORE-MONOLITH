@@ -1,0 +1,48 @@
+# "Máquina" da borda: Kong, a única entrada pública.
+# Os destinos são os endereços "privados" das outras máquinas.
+name: sep-kong
+services:
+  kong-init:
+    image: alpine:3.20
+    container_name: sep-kong-init
+    environment:
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8000}
+      KC_INTERNAL_URL: http://host.docker.internal:8180
+      APP_URL: http://host.docker.internal:8081
+      CHAT_URL: http://host.docker.internal:3001
+      S3_URL: http://host.docker.internal:9010
+      KC_REALM: raiji
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ../../kong:/kong:ro
+      - kong-config:/out
+    command: ["sh", "/kong/render-config.sh"]
+    restart: "no"
+  kong:
+    image: kong:3.7
+    container_name: sep-kong
+    environment:
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /kong/declarative/kong.yml
+      KONG_PROXY_LISTEN: "0.0.0.0:8000"
+      KONG_ADMIN_LISTEN: "0.0.0.0:8001"
+      KONG_PROXY_ACCESS_LOG: /dev/stdout
+      KONG_PROXY_ERROR_LOG: /dev/stderr
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - kong-config:/kong/declarative:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "kong", "health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    depends_on:
+      kong-init:
+        condition: service_completed_successfully
+volumes:
+  kong-config:

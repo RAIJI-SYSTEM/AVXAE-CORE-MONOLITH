@@ -1,0 +1,48 @@
+# "Máquina" do Keycloak, com o Postgres dele
+name: sep-keycloak
+services:
+  postgres:
+    build:
+      context: ../../postgres
+      dockerfile: Dockerfile.postgres
+    container_name: sep-keycloak-postgres
+    environment:
+      POSTGRES_USER: raiji
+      POSTGRES_PASSWORD: raiji123
+      POSTGRES_DB: raiji_keycloak
+    volumes:
+      - keycloak-db:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U raiji -d raiji_keycloak"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+  keycloak:
+    build:
+      context: ../../keycloak
+      dockerfile: Dockerfile.keycloak
+    container_name: sep-keycloak
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/raiji_keycloak
+      KC_DB_USERNAME: raiji
+      KC_DB_PASSWORD: raiji123
+      KC_HOSTNAME: ${PUBLIC_BASE_URL:-http://localhost:8000}
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_PROXY_HEADERS: xforwarded
+      KC_HTTP_ENABLED: "true"
+      RABBITMQ_URI: amqp://raiji:raiji123@host.docker.internal:5672
+      RABBITMQ_USERS_EXCHANGE: raiji.users
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "${HOST_IP:-172.17.0.1}:8180:8080"
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+volumes:
+  keycloak-db:

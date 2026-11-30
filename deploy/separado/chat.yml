@@ -1,0 +1,43 @@
+# "Máquina" do chat, com o Mongo dele
+name: sep-chat
+services:
+  mongo:
+    image: mongo:8
+    container_name: sep-chat-mongo
+    volumes:
+      - chat-db:/data/db
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  chat:
+    build:
+      context: ${CHAT_CONTEXT:-../../../raiji-chat}
+    container_name: sep-chat
+    environment:
+      PORT: "3000"
+      MONGODB_URI: mongodb://mongo:27017/raiji
+      KEYCLOAK_ISSUER: ${PUBLIC_BASE_URL:-http://localhost:8000}/realms/raiji
+      KEYCLOAK_JWKS_URL: http://host.docker.internal:8180/realms/raiji/protocol/openid-connect/certs
+      KEYCLOAK_AUDIENCE: ""
+      RABBITMQ_URI: amqp://raiji:raiji123@host.docker.internal:5672
+      RABBITMQ_USERS_EXCHANGE: raiji.users
+      S3_BUCKET: raiji-media
+      AWS_REGION: us-east-1
+      S3_ENDPOINT: http://host.docker.internal:9010
+      S3_PUBLIC_ENDPOINT: ${PUBLIC_BASE_URL:-http://localhost:8000}
+      S3_FORCE_PATH_STYLE: "true"
+      AWS_ACCESS_KEY_ID: raiji
+      AWS_SECRET_ACCESS_KEY: raiji12345
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "${HOST_IP:-172.17.0.1}:3001:3000"
+    restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
+volumes:
+  chat-db:

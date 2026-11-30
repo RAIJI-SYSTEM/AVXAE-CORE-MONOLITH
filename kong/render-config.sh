@@ -10,6 +10,8 @@
 #   PUBLIC_BASE_URL  URL pública do Kong (= KC_HOSTNAME do Keycloak). Obrigatória.
 #   KC_INTERNAL_URL  URL interna do Keycloak   (default http://keycloak:8080)
 #   KC_REALM         realm                     (default raiji)
+#   APP_URL / CHAT_URL / S3_URL  destinos do monolito, do chat e do S3
+#                    (default http://app:8080, http://chat:3000, http://rustfs:9000)
 #   TEMPLATE / OUT   caminhos de entrada/saída (default /kong/kong.yml.tmpl, /out/kong.yml)
 # =============================================================================
 set -eu
@@ -17,6 +19,9 @@ set -eu
 PUBLIC_BASE_URL="${PUBLIC_BASE_URL:?PUBLIC_BASE_URL obrigatório}"
 KC_INTERNAL_URL="${KC_INTERNAL_URL:-http://keycloak:8080}"
 KC_REALM="${KC_REALM:-raiji}"
+APP_URL="${APP_URL:-http://app:8080}"
+CHAT_URL="${CHAT_URL:-http://chat:3000}"
+S3_URL="${S3_URL:-http://rustfs:9000}"
 TEMPLATE="${TEMPLATE:-/kong/kong.yml.tmpl}"
 OUT="${OUT:-/out/kong.yml}"
 MAX_TRIES="${MAX_TRIES:-60}"
@@ -49,13 +54,15 @@ KEY_FILE="$(mktemp)"
 printf '%s\n' "$KEY" | fold -w 64 | sed 's/^/          /' > "$KEY_FILE"
 
 mkdir -p "$(dirname "$OUT")"
-awk -v iss="$ISSUER" -v keyfile="$KEY_FILE" '
+awk -v iss="$ISSUER" -v keyfile="$KEY_FILE" -v app="${APP_URL%/}" -v chat="${CHAT_URL%/}" \
+    -v s3="${S3_URL%/}" -v kc="${KC_INTERNAL_URL%/}" '
   { sub(/\r$/, "") }   # tolera template com CRLF (checkout no Windows)
   /^__KC_PUBLIC_KEY__$/ { while ((getline line < keyfile) > 0) print line; next }
-  { gsub(/__KC_ISSUER__/, iss); print }
+  { gsub(/__KC_ISSUER__/, iss); gsub(/__APP_URL__/, app); gsub(/__CHAT_URL__/, chat)
+    gsub(/__S3_URL__/, s3); gsub(/__KC_URL__/, kc); print }
 ' "$TEMPLATE" > "$OUT.tmp"
 mv "$OUT.tmp" "$OUT"
 chmod 644 "$OUT"
 rm -f "$KEY_FILE"
 
-echo "[kong-init] kong.yml gerado (issuer=${ISSUER})"
+echo "[kong-init] kong.yml gerado (issuer=${ISSUER}, app=${APP_URL}, chat=${CHAT_URL}, s3=${S3_URL}, keycloak=${KC_INTERNAL_URL})"

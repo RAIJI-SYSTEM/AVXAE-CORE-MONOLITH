@@ -1,0 +1,59 @@
+# "Máquina" do monolito, com o Postgres/PostGIS dele.
+# Fala com o Keycloak, o RabbitMQ e o S3 só pelos endereços "privados".
+name: sep-monolito
+services:
+  postgres:
+    build:
+      context: ../../postgres
+      dockerfile: Dockerfile.postgres
+    container_name: sep-monolito-postgres
+    environment:
+      POSTGRES_USER: raiji
+      POSTGRES_PASSWORD: raiji123
+      POSTGRES_DB: raiji_app
+    volumes:
+      - monolito-db:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U raiji -d raiji_app"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+  app:
+    build:
+      context: ../..
+      dockerfile: Dockerfile.app
+    container_name: sep-monolito
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/raiji_app
+      SPRING_DATASOURCE_USERNAME: raiji
+      SPRING_DATASOURCE_PASSWORD: raiji123
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI: http://host.docker.internal:8180/realms/raiji/protocol/openid-connect/certs
+      RAIJI_KEYCLOAK_BASEURL: http://host.docker.internal:8180
+      RAIJI_MESSAGING_ENABLED: "true"
+      RABBITMQ_HOST: host.docker.internal
+      RAIJI_DRIVER_VERIFICATION_SKIP: "true"
+      RAIJI_COMPANY_TEST_CNPJS: "true"
+      RAIJI_REWARDS_MOCK_ADS: "true"
+      DRIVER_DOCS_BUCKET: raiji-driver-docs
+      DRIVER_DOCS_S3_ENDPOINT: http://host.docker.internal:9010
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "${HOST_IP:-172.17.0.1}:8081:8080"
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # Não espera o Keycloak: se ele estiver fora, o monolito sobe e valida tokens
+    # assim que as chaves estiverem disponíveis.
+    entrypoint: ["java", "-jar", "app.jar"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/actuator/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 60s
+volumes:
+  monolito-db:

@@ -1,0 +1,22 @@
+# "Máquina" do RabbitMQ: eventos entre os serviços (Keycloak -> chat/monolito, chat <-> monolito)
+name: sep-rabbitmq
+services:
+  rabbitmq:
+    build:
+      context: ../../rabbitmq
+      dockerfile: Dockerfile.rabbitmq
+    container_name: sep-rabbitmq
+    hostname: rabbitmq
+    ports:
+      - "${HOST_IP:-172.17.0.1}:5672:5672"
+      - "127.0.0.1:15673:15672"     # painel (raiji / raiji123)
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+volumes:
+  rabbitmq-data:

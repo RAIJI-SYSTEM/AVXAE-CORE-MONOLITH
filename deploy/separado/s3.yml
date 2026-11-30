@@ -1,0 +1,36 @@
+# "Máquina" do armazenamento de arquivos (RustFS no lugar do S3 da AWS)
+name: sep-s3
+services:
+  rustfs:
+    build:
+      context: ../../rustfs
+      dockerfile: Dockerfile.rustfs
+    container_name: sep-rustfs
+    environment:
+      RUSTFS_ACCESS_KEY: raiji
+      RUSTFS_SECRET_KEY: raiji12345
+    ports:
+      - "${HOST_IP:-172.17.0.1}:9010:9000"
+    volumes:
+      - rustfs-data:/data
+    restart: unless-stopped
+  rustfs-init:
+    image: amazon/aws-cli:2.38.5
+    container_name: sep-rustfs-init
+    entrypoint: ["sh", "/init/01-create-bucket.sh"]
+    environment:
+      AWS_ACCESS_KEY_ID: raiji
+      AWS_SECRET_ACCESS_KEY: raiji12345
+      AWS_DEFAULT_REGION: us-east-1
+      S3_ENDPOINT: http://rustfs:9000
+      S3_BUCKET: raiji-media
+      CORS_ORIGINS: http://localhost,http://localhost:3000
+      DOCS_BUCKET: raiji-driver-docs
+    volumes:
+      - ../../rustfs/init:/init:ro
+    restart: "no"
+    depends_on:
+      rustfs:
+        condition: service_started
+volumes:
+  rustfs-data:
