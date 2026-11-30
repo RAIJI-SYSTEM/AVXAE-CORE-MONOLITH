@@ -20,11 +20,18 @@ jobs:
     with:
       environment: dev
       ec2-host: ${{ vars.AWS_EC2_HOST_DEV }}
+      # Ambiente de testes (sem cliente final): CNPJs fantasia ligados.
+      # A verificação da CNH continua real; "true" aprova motorista sem a Infosimples.
+      company-test-cnpjs: true
+      driver-verification-skip: false
     secrets:
       AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
       AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
       SSH_PRIVATE_KEY: ${{ secrets.AWS_SSH_KEY_DEV }}
       DB_PASSWORD: ${{ secrets.DB_PASSWORD_DEV }}
       KEYCLOAK_ADMIN_CLIENT_SECRET: ${{ secrets.KEYCLOAK_ADMIN_CLIENT_SECRET_DEV }}
+      KEYCLOAK_ADMIN_PASSWORD: ${{ secrets.KEYCLOAK_ADMIN_PASSWORD_DEV }}
+      STRIPE_API_KEY: ${{ secrets.STRIPE_API_KEY_DEV }}
+      STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET_DEV }}
       SMOKE_USERNAME: ${{ secrets.SMOKE_USERNAME_DEV }}
       SMOKE_PASSWORD: ${{ secrets.SMOKE_PASSWORD_DEV }}

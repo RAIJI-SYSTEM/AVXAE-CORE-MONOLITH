@@ -42,6 +42,31 @@ log "pull das imagens (IMAGE_TAG=$IMAGE_TAG) ..."
 log "subindo o stack ..."
 "${COMPOSE[@]}" up -d
 
+# --- segredo do client raiji-admin -----------------------------------------------
+# O raiji-realm.json é público e traz o segredo de desenvolvimento. Na AWS o client
+# passa a usar o segredo do GitHub (KEYCLOAK_ADMIN_CLIENT_SECRET), que o app também usa.
+sync_admin_client_secret() {
+  local kcadm=("${COMPOSE[@]}" exec -T keycloak /opt/keycloak/bin/kcadm.sh)
+  local id
+  for _ in $(seq 1 36); do
+    if "${kcadm[@]}" config credentials --server http://localhost:8080 --realm master \
+         --user admin --password "$KEYCLOAK_ADMIN_PASSWORD" >/dev/null 2>&1; then
+      id="$("${kcadm[@]}" get clients -r raiji -q clientId=raiji-admin --fields id --format csv --noquotes 2>/dev/null | head -n1 | tr -d '\r')"
+      if [[ -n "$id" ]] && "${kcadm[@]}" update "clients/$id" -r raiji -s "secret=$KEYCLOAK_ADMIN_CLIENT_SECRET" >/dev/null 2>&1; then
+        log "segredo do client raiji-admin aplicado"
+        return 0
+      fi
+    fi
+    sleep 10
+  done
+  return 1
+}
+if ! sync_admin_client_secret; then
+  echo "[remote] ERRO: não foi possível aplicar o segredo do client raiji-admin no Keycloak" >&2
+  echo "[remote]       confira KEYCLOAK_ADMIN_PASSWORD (o admin é criado só no 1º boot do banco)" >&2
+  exit 1
+fi
+
 # grava estado atual
 grep -v '^IMAGE_TAG=' "$STATE_FILE" 2>/dev/null > "$STATE_FILE.tmp" || true
 echo "IMAGE_TAG=$IMAGE_TAG" >> "$STATE_FILE.tmp"

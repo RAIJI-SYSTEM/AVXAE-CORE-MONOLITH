@@ -4,7 +4,10 @@
 #
 # Requer (env):
 #   ENVIRONMENT (dev|homolog), EC2_HOST, EC2_USER (ubuntu), SSH_PRIVATE_KEY,
-#   AWS_REGION_NAME, BASE_PORT; segredos: DB_PASSWORD, KEYCLOAK_ADMIN_CLIENT_SECRET
+#   AWS_REGION_NAME, BASE_PORT; segredos: DB_PASSWORD, KEYCLOAK_ADMIN_CLIENT_SECRET,
+#   KEYCLOAK_ADMIN_PASSWORD
+# Opcionais: STRIPE_API_KEY (só sk_test_), STRIPE_WEBHOOK_SECRET,
+#   RAIJI_COMPANY_TEST_CNPJS, RAIJI_DRIVER_VERIFICATION_SKIP (true|false)
 # Requer (ferramentas): aws cli (credenciais já configuradas), ssh, tar.
 #
 # Passos:
@@ -23,12 +26,29 @@ set -euo pipefail
 : "${BASE_PORT:?BASE_PORT obrigatório (dev=8000, homolog=9000)}"
 : "${DB_PASSWORD:?DB_PASSWORD obrigatório}"
 : "${KEYCLOAK_ADMIN_CLIENT_SECRET:?KEYCLOAK_ADMIN_CLIENT_SECRET obrigatório}"
+: "${KEYCLOAK_ADMIN_PASSWORD:?KEYCLOAK_ADMIN_PASSWORD obrigatório (senha do admin do Keycloak)}"
+: "${STRIPE_API_KEY:=}"
+: "${STRIPE_WEBHOOK_SECRET:=}"
+: "${RAIJI_COMPANY_TEST_CNPJS:=false}"
+: "${RAIJI_DRIVER_VERIFICATION_SKIP:=false}"
 
 REMOTE_DIR="/opt/raiji/$ENVIRONMENT"
 KC_PORT="${KC_PORT:-$((BASE_PORT + 180))}"
 
 log() { echo "[deploy:$ENVIRONMENT] $*"; }
 die() { echo "[deploy:$ENVIRONMENT] ERRO: $*" >&2; exit 1; }
+
+# Ambiente de testes: pagamento só com a chave de testes do Stripe
+if [[ -n "$STRIPE_API_KEY" && "$STRIPE_API_KEY" != sk_test_* ]]; then
+  die "STRIPE_API_KEY precisa ser uma chave de testes (sk_test_...)"
+fi
+# Os valores vão entre aspas simples no .env remoto
+for var in DB_PASSWORD KEYCLOAK_ADMIN_CLIENT_SECRET KEYCLOAK_ADMIN_PASSWORD STRIPE_API_KEY STRIPE_WEBHOOK_SECRET; do
+  [[ "${!var}" != *"'"* ]] || die "$var não pode conter aspas simples (')"
+done
+for var in RAIJI_COMPANY_TEST_CNPJS RAIJI_DRIVER_VERIFICATION_SKIP; do
+  [[ "${!var}" == true || "${!var}" == false ]] || die "$var deve ser true ou false"
+done
 
 # --- 1) SSH key temporária ---------------------------------------------------
 KEY_FILE="$(mktemp)"
@@ -73,7 +93,12 @@ DB_PASSWORD='$DB_PASSWORD'
 POSTGRES_DB=raiji_keycloak
 JWK_SET_URI=http://keycloak:8080/realms/raiji/protocol/openid-connect/certs
 KEYCLOAK_ADMIN_CLIENT_SECRET='$KEYCLOAK_ADMIN_CLIENT_SECRET'
+KEYCLOAK_ADMIN_PASSWORD='$KEYCLOAK_ADMIN_PASSWORD'
 AWS_REGION=$AWS_REGION_NAME
+STRIPE_API_KEY='$STRIPE_API_KEY'
+STRIPE_WEBHOOK_SECRET='$STRIPE_WEBHOOK_SECRET'
+RAIJI_COMPANY_TEST_CNPJS=$RAIJI_COMPANY_TEST_CNPJS
+RAIJI_DRIVER_VERIFICATION_SKIP=$RAIJI_DRIVER_VERIFICATION_SKIP
 ENV_EOF
 
 # --- 5) Deploy remoto ----------------------------------------------------------

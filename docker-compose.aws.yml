@@ -5,7 +5,8 @@
 # Variáveis (arquivo .env gerado pelo scripts/aws/deploy.sh — NUNCA commitar):
 #   ECR_REGISTRY, ECR_REPOSITORY, IMAGE_TAG, BASE_PORT, KC_PORT,
 #   DB_URL, DB_USER, DB_PASSWORD, JWK_SET_URI, KEYCLOAK_ADMIN_CLIENT_SECRET,
-#   SPRING_PROFILES_ACTIVE, POSTGRES_DB, PUBLIC_BASE_URL (URL pública do Kong)
+#   SPRING_PROFILES_ACTIVE, POSTGRES_DB, PUBLIC_BASE_URL (URL pública do Kong),
+#   KEYCLOAK_ADMIN_PASSWORD e os opcionais (Stripe sk_test, modos de teste)
 #
 # Requer Docker Compose >= 2.24 (tags !override/!reset).
 # =============================================================================
@@ -23,8 +24,11 @@ services:
     environment:
       KC_DB_USERNAME: ${DB_USER:-raiji}
       KC_DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD obrigatório}
+      # O repositório é público: na AWS o admin do Keycloak nunca usa a senha padrão
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?KEYCLOAK_ADMIN_PASSWORD obrigatório}
+    # Console admin só pela própria máquina (túnel SSH); os usuários entram pelo Kong
     ports: !override
-      - "${KC_PORT:-8180}:8080"
+      - "127.0.0.1:${KC_PORT:-8180}:8080"
 
   app:
     container_name: ${COMPOSE_PROJECT_NAME:-raiji}-app
@@ -50,8 +54,10 @@ services:
       INFOSIMPLES_GOVBR_SENHA: ${INFOSIMPLES_GOVBR_SENHA:-}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       RESEND_FROM: ${RESEND_FROM:-}
-      # Na AWS a verificação real da CNH é obrigatória (o modo de testes fica desligado)
-      RAIJI_DRIVER_VERIFICATION_SKIP: "false"
+      # Ambiente de testes pode aprovar motorista sem a Infosimples (deploy-*.yml decide; padrão: não)
+      RAIJI_DRIVER_VERIFICATION_SKIP: ${RAIJI_DRIVER_VERIFICATION_SKIP:-false}
+      # CNPJs fantasia aceitos sem consultar a Receita (só em ambiente de testes)
+      RAIJI_COMPANY_TEST_CNPJS: ${RAIJI_COMPANY_TEST_CNPJS:-false}
       RAIJI_DRIVER_VERIFICATION_CHECK: ${RAIJI_DRIVER_VERIFICATION_CHECK:-photo}
       RAIJI_PLATFORM_FEE_PERCENT: ${RAIJI_PLATFORM_FEE_PERCENT:-1.5}
       # Pagamentos (Stripe): chave secreta sk_test_... e segredo do webhook, do .env da raiz

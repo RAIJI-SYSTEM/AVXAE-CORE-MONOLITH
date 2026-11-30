@@ -33,6 +33,16 @@ on:
         required: false
         type: string
         default: ubuntu
+      company-test-cnpjs:
+        description: "Aceita os CNPJs fantasia sem consultar a Receita (só ambiente de testes)"
+        required: false
+        type: boolean
+        default: false
+      driver-verification-skip:
+        description: "Aprova motorista sem a Infosimples (só ambiente de testes)"
+        required: false
+        type: boolean
+        default: false
     secrets:
       AWS_ACCESS_KEY_ID:
         required: true
@@ -44,6 +54,12 @@ on:
         required: true
       KEYCLOAK_ADMIN_CLIENT_SECRET:
         required: true
+      KEYCLOAK_ADMIN_PASSWORD:
+        required: true
+      STRIPE_API_KEY:
+        required: false
+      STRIPE_WEBHOOK_SECRET:
+        required: false
       SMOKE_USERNAME:
         required: false
       SMOKE_PASSWORD:
@@ -196,6 +212,11 @@ jobs:
           KC_PORT: ${{ needs.config.outputs.kc-port }}
           DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
           KEYCLOAK_ADMIN_CLIENT_SECRET: ${{ secrets.KEYCLOAK_ADMIN_CLIENT_SECRET }}
+          KEYCLOAK_ADMIN_PASSWORD: ${{ secrets.KEYCLOAK_ADMIN_PASSWORD }}
+          STRIPE_API_KEY: ${{ secrets.STRIPE_API_KEY }}
+          STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
+          RAIJI_COMPANY_TEST_CNPJS: ${{ inputs.company-test-cnpjs }}
+          RAIJI_DRIVER_VERIFICATION_SKIP: ${{ inputs.driver-verification-skip }}
         run: ./scripts/aws/deploy.sh
 
   # ---------------------------------------------------------------------------

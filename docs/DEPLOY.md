@@ -137,9 +137,22 @@ valores** para configurar no GitHub.
 |---|---|---|---|
 | Chave SSH da EC2 | `AWS_SSH_KEY_DEV` | `AWS_SSH_KEY_HOMOLOG` | conteúdo da `.pem` gerada no bootstrap |
 | Senha do banco | `DB_PASSWORD_DEV` | `DB_PASSWORD_HOMOLOG` | senha forte do Postgres/Keycloak |
-| Segredo do client admin | `KEYCLOAK_ADMIN_CLIENT_SECRET_DEV` | `KEYCLOAK_ADMIN_CLIENT_SECRET_HOMOLOG` | segredo do client `raiji-admin` |
+| Segredo do client admin | `KEYCLOAK_ADMIN_CLIENT_SECRET_DEV` | `KEYCLOAK_ADMIN_CLIENT_SECRET_HOMOLOG` | segredo **novo e aleatório** do client `raiji-admin` (o deploy aplica no Keycloak; o do `raiji-realm.json` é público) |
+| Senha do admin do Keycloak | `KEYCLOAK_ADMIN_PASSWORD_DEV` | `KEYCLOAK_ADMIN_PASSWORD_HOMOLOG` | senha forte do usuário `admin` do Keycloak (vale a do 1º deploy: o admin é criado só uma vez) |
+| Stripe (opcional) | `STRIPE_API_KEY_DEV` | `STRIPE_API_KEY_HOMOLOG` | **somente** chave de testes `sk_test_...` (o deploy recusa outra) |
+| Webhook Stripe (opcional) | `STRIPE_WEBHOOK_SECRET_DEV` | `STRIPE_WEBHOOK_SECRET_HOMOLOG` | `whsec_...` do endpoint de testes |
 | Usuário do smoke (opcional) | `SMOKE_USERNAME_DEV` | `SMOKE_USERNAME_HOMOLOG` | padrão: `teste` |
 | Senha do smoke (opcional) | `SMOKE_PASSWORD_DEV` | `SMOKE_PASSWORD_HOMOLOG` | padrão do realm: `teste123` — **troque em homolog** |
+
+> Gere os segredos com `openssl rand -hex 24` (sem aspas simples: o deploy recusa `'`).
+>
+> **Modos de teste** (em `deploy-dev.yml`, entradas do workflow): `company-test-cnpjs`
+> aceita os CNPJs fantasia sem consultar a Receita; `driver-verification-skip` aprova
+> motorista sem a Infosimples. O ambiente `dev` liga só os CNPJs de teste.
+>
+> **Console do Keycloak:** na AWS ele escuta só em `127.0.0.1`. Para abrir, faça um
+> túnel: `ssh -i ~/.ssh/raiji-dev-pem -L 8180:localhost:8180 ubuntu@<IP>` e acesse
+> `http://localhost:8180`.
 
 > Dica: no Environment `homolog`, ative **Required reviewers** para exigir
 > aprovação manual antes do deploy do sistema.
