@@ -172,11 +172,14 @@ jobs:
           java-version: "21"
           cache: maven
 
+      # Só app, rides e users configuram o PIT (com o plugin do JUnit 5). Com `-am`
+      # no mesmo comando, o PIT também rodava em deliveries/common/security, que
+      # não têm o plugin, e falhava ("Pitest could not run any tests").
+      - name: Compilar os módulos e as dependências deles
+        run: mvn -B -ntp -pl raiji-app,raiji-rides,raiji-users -am install -DskipTests -Djacoco.skip=true
+
       - name: PIT — raiji-app, raiji-rides e raiji-users
-        run: >
-          mvn -B -ntp
-          -pl raiji-app,raiji-rides,raiji-users -am test-compile
-          org.pitest:pitest-maven:mutationCoverage
+        run: mvn -B -ntp -pl raiji-app,raiji-rides,raiji-users org.pitest:pitest-maven:mutationCoverage
 
       - name: Upload relatórios PIT
         if: always()
