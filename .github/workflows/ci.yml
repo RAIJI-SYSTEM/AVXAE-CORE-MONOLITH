@@ -343,6 +343,16 @@ jobs:
         working-directory: tests/load
         run: ./run.sh deps
 
+      # Usuários de carga (passageiros e motoristas) no Keycloak do CI. Sem eles o
+      # Locust usaria só o usuário "teste", que não é motorista (403 nas rotas de DRIVER).
+      - name: Carga — criar usuários de teste
+        working-directory: tests/load
+        env:
+          SEED_PASSENGERS: "10"
+          SEED_DRIVERS: "5"
+        run: ./run.sh seed
+
+      # O job não sobe o front: as tarefas com a tag "front" ficam de fora.
       - name: Carga — smoke
         working-directory: tests/load
         env:
@@ -350,7 +360,7 @@ jobs:
           LOAD_SPAWN: "5"
           SMOKE_HOLD: "15"
           ANNOTATE: "0"
-        run: ./run.sh smoke
+        run: ./run.sh smoke --exclude-tags front
 
       - name: Carga — stress (degraus reduzidos)
         working-directory: tests/load
@@ -361,7 +371,7 @@ jobs:
           LOAD_STEP_TIME: "3"
           LOAD_SPAWN: "5"
           ANNOTATE: "0"
-        run: ./run.sh stress
+        run: ./run.sh stress --exclude-tags front
 
       - name: Mensageria — carga AMQP
         working-directory: tests/load

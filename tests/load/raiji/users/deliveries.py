@@ -36,7 +36,7 @@ def package_payload() -> dict:
 
 
 class BoardBrowse(RaijiBase):
-    """Mural e frete: /board/region e /freight-requests/nearby exigem DRIVER."""
+    """Mural: /board/region exige DRIVER (o frete público agora entra pelo mural)."""
 
     weight = 2
     wait_time = between(0.5, 2.0)
@@ -60,18 +60,6 @@ class BoardBrowse(RaijiBase):
     @task(2)
     def mine(self) -> None:
         self.check_ok(self.api("GET", "/board/mine", name="api: GET /board/mine"))
-
-    @tag("read", "api", "delivery")
-    @task(2)
-    def nearby_freight(self) -> None:
-        lat, lng = flows.COORDS[random.choice(list(flows.COORDS))]
-        resp = self.api(
-            "GET",
-            "/freight-requests/nearby",
-            name="api: GET /freight-requests/nearby",
-            params={"lat": lat, "lng": lng, "radiusKm": 100},
-        )
-        self.check_ok(resp)
 
     @tag("read", "api", "delivery")
     @task(1)
