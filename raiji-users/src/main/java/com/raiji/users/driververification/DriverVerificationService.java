@@ -118,10 +118,6 @@ public class DriverVerificationService {
         if (skipVerification) {
             return approveWithoutVerification(jwt);
         }
-        if (!infosimples.configured()) {
-            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
-                    "A verificação de CNH está indisponível no momento.");
-        }
         if (image == null || image.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Envie a foto da CNH (campo \"image\").");
         }
@@ -134,6 +130,11 @@ public class DriverVerificationService {
         if ((senatranCheck || !code.isEmpty()) && !SECURITY_CODE.matcher(code).matches()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Código de segurança da CNH inválido: informe apenas os números.");
+        }
+        // Depois das validações: pedido errado é avisado mesmo sem a Infosimples configurada
+        if (!infosimples.configured()) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "A verificação de CNH está indisponível no momento.");
         }
 
         String sub = jwt.getSubject();

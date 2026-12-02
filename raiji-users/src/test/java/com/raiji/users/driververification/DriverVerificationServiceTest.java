@@ -117,10 +117,14 @@ class DriverVerificationServiceTest {
     }
 
     @Test
-    @DisplayName("envio: sem token da Infosimples -> 503; sem foto -> 400; formato -> 415; código -> 400")
+    @DisplayName("envio: sem foto -> 400; formato -> 415; código -> 400 (mesmo sem Infosimples); válido sem token -> 503")
     void validacoesDeEnvio() {
         when(infosimples.configured()).thenReturn(false);
         assertStatus(() -> service.submit(jwt(), foto("image/jpeg"), "12345678901"), HttpStatus.SERVICE_UNAVAILABLE);
+        // Pedido inválido é avisado antes de conferir se a Infosimples está configurada
+        assertStatus(() -> service.submit(jwt(), null, "12345678901"), HttpStatus.BAD_REQUEST);
+        assertStatus(() -> service.submit(jwt(), foto("application/pdf"), "12345678901"), HttpStatus.UNSUPPORTED_MEDIA_TYPE);
+        assertStatus(() -> service.submit(jwt(), foto("image/png"), "abc"), HttpStatus.BAD_REQUEST);
 
         when(infosimples.configured()).thenReturn(true);
         assertStatus(() -> service.submit(jwt(), null, "12345678901"), HttpStatus.BAD_REQUEST);
