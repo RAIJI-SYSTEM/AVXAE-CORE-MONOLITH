@@ -28,14 +28,6 @@ jobs:
       # A verificação da CNH continua real; true aprova motorista sem a Infosimples.
       company-test-cnpjs: true
       driver-verification-skip: false
-    secrets:
-      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-      SSH_PRIVATE_KEY: ${{ secrets.AWS_SSH_KEY_DEV }}
-      DB_PASSWORD: ${{ secrets.DB_PASSWORD_DEV }}
-      KEYCLOAK_ADMIN_CLIENT_SECRET: ${{ secrets.KEYCLOAK_ADMIN_CLIENT_SECRET_DEV }}
-      STRIPE_API_KEY: ${{ secrets.STRIPE_API_KEY_DEV }}
-      STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET_DEV }}
-      RESEND_API_KEY: ${{ secrets.RESEND_API_KEY_DEV }}
-      SMOKE_USERNAME: ${{ secrets.SMOKE_USERNAME_DEV }}
-      SMOKE_PASSWORD: ${{ secrets.SMOKE_PASSWORD_DEV }}
+    # Os segredos *_DEV ficam no Environment do GitHub: só um job com
+    # `environment:` consegue lê-los. Por isso o deploy.yml os lê ele mesmo.
+    secrets: inherit

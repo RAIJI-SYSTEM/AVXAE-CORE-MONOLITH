@@ -50,27 +50,9 @@ on:
         required: false
         type: boolean
         default: false
-    secrets:
-      AWS_ACCESS_KEY_ID:
-        required: true
-      AWS_SECRET_ACCESS_KEY:
-        required: true
-      SSH_PRIVATE_KEY:
-        required: true
-      DB_PASSWORD:
-        required: true
-      KEYCLOAK_ADMIN_CLIENT_SECRET:
-        required: true
-      STRIPE_API_KEY:
-        required: false
-      STRIPE_WEBHOOK_SECRET:
-        required: false
-      RESEND_API_KEY:
-        required: false
-      SMOKE_USERNAME:
-        required: false
-      SMOKE_PASSWORD:
-        required: false
+    # Sem lista de segredos: o chamador usa `secrets: inherit`. Os segredos do
+    # Environment (AWS_SSH_KEY_<ENV>, DB_PASSWORD_<ENV>, ...) só existem dentro dos
+    # jobs com `environment:` (build-push, deploy, rollback), que os leem por nome.
 
 concurrency:
   group: deploy-monolito-${{ inputs.environment }}
@@ -165,16 +147,21 @@ jobs:
           aws-region: ${{ needs.config.outputs.aws-region }}
       - name: Montar o .env da máquina
         env:
-          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
-          KEYCLOAK_ADMIN_CLIENT_SECRET: ${{ secrets.KEYCLOAK_ADMIN_CLIENT_SECRET }}
-          STRIPE_API_KEY: ${{ secrets.STRIPE_API_KEY }}
-          STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
-          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          DB_PASSWORD: ${{ inputs.environment == 'dev' && secrets.DB_PASSWORD_DEV || secrets.DB_PASSWORD_HOMOLOG }}
+          KEYCLOAK_ADMIN_CLIENT_SECRET: ${{ inputs.environment == 'dev' && secrets.KEYCLOAK_ADMIN_CLIENT_SECRET_DEV || secrets.KEYCLOAK_ADMIN_CLIENT_SECRET_HOMOLOG }}
+          STRIPE_API_KEY: ${{ inputs.environment == 'dev' && secrets.STRIPE_API_KEY_DEV || secrets.STRIPE_API_KEY_HOMOLOG }}
+          STRIPE_WEBHOOK_SECRET: ${{ inputs.environment == 'dev' && secrets.STRIPE_WEBHOOK_SECRET_DEV || secrets.STRIPE_WEBHOOK_SECRET_HOMOLOG }}
+          RESEND_API_KEY: ${{ inputs.environment == 'dev' && secrets.RESEND_API_KEY_DEV || secrets.RESEND_API_KEY_HOMOLOG }}
           RESEND_FROM: ${{ inputs.resend-from }}
           BORDA_IP: ${{ inputs.borda-ip }}
+          ENVIRONMENT: ${{ inputs.environment }}
           COMPANY_TEST_CNPJS: ${{ inputs.company-test-cnpjs }}
           DRIVER_VERIFICATION_SKIP: ${{ inputs.driver-verification-skip }}
         run: |
+          # Obrigatórios: sem eles o banco nasceria sem senha (o deploy para aqui)
+          for v in DB_PASSWORD KEYCLOAK_ADMIN_CLIENT_SECRET; do
+            [[ -n "${!v}" ]] || { echo "::error::segredo ${v}_${ENVIRONMENT^^} não configurado (Environment ${ENVIRONMENT})"; exit 1; }
+          done
           # Ambiente de testes: pagamento só com a chave de testes do Stripe
           if [[ -n "$STRIPE_API_KEY" && "$STRIPE_API_KEY" != sk_test_* ]]; then
             echo "::error::STRIPE_API_KEY precisa ser uma chave de testes (sk_test_...)"; exit 1
@@ -202,7 +189,7 @@ jobs:
           ENVIRONMENT: ${{ inputs.environment }}
           BORDA_HOST: ${{ inputs.borda-host }}
           TARGET_IP: ${{ inputs.monolito-ip }}
-          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_PRIVATE_KEY: ${{ inputs.environment == 'dev' && secrets.AWS_SSH_KEY_DEV || secrets.AWS_SSH_KEY_HOMOLOG }}
           AWS_REGION_NAME: ${{ needs.config.outputs.aws-region }}
           SYNC: deploy/aws/monolito.yml postgres
           COMPOSE_FILE: deploy/aws/monolito.yml
@@ -222,8 +209,8 @@ jobs:
       - name: Smoke '${{ matrix.check }}' em ${{ inputs.public-api-url }}
         env:
           BASE_URL: ${{ inputs.public-api-url }}
-          SMOKE_USERNAME: ${{ secrets.SMOKE_USERNAME || 'teste' }}
-          SMOKE_PASSWORD: ${{ secrets.SMOKE_PASSWORD || 'teste123' }}
+          SMOKE_USERNAME: ${{ (inputs.environment == 'dev' && secrets.SMOKE_USERNAME_DEV || secrets.SMOKE_USERNAME_HOMOLOG) || 'teste' }}
+          SMOKE_PASSWORD: ${{ (inputs.environment == 'dev' && secrets.SMOKE_PASSWORD_DEV || secrets.SMOKE_PASSWORD_HOMOLOG) || 'teste123' }}
         run: ./scripts/smoke-test.sh --check "${{ matrix.check }}" --retries 18 --retry-delay 10
 
   release:
@@ -264,9 +251,9 @@ jobs:
           ENVIRONMENT: ${{ inputs.environment }}
           BORDA_HOST: ${{ inputs.borda-host }}
           TARGET_IP: ${{ inputs.monolito-ip }}
-          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_PRIVATE_KEY: ${{ inputs.environment == 'dev' && secrets.AWS_SSH_KEY_DEV || secrets.AWS_SSH_KEY_HOMOLOG }}
           AWS_REGION_NAME: ${{ needs.config.outputs.aws-region }}
           BASE_URL: ${{ inputs.public-api-url }}
-          SMOKE_USERNAME: ${{ secrets.SMOKE_USERNAME || 'teste' }}
-          SMOKE_PASSWORD: ${{ secrets.SMOKE_PASSWORD || 'teste123' }}
+          SMOKE_USERNAME: ${{ (inputs.environment == 'dev' && secrets.SMOKE_USERNAME_DEV || secrets.SMOKE_USERNAME_HOMOLOG) || 'teste' }}
+          SMOKE_PASSWORD: ${{ (inputs.environment == 'dev' && secrets.SMOKE_PASSWORD_DEV || secrets.SMOKE_PASSWORD_HOMOLOG) || 'teste123' }}
         run: ./scripts/aws/rollback.sh --auto
