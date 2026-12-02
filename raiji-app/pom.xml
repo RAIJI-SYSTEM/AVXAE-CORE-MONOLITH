@@ -72,7 +72,10 @@
 
     <properties>
         <coverage.minimum>0.80</coverage.minimum>
-        <argLine>--add-opens java.base/java.util=ALL-UNNAMED --add-opens java.base/java.lang=ALL-UNNAMED --add-opens java.base/java.lang.reflect=ALL-UNNAMED</argLine>
+        <!-- Testes no horário de Brasília (o mesmo do app, RAIJI_TIME_ZONE): sem isso,
+             LocalDateTime.now() nos testes usa o fuso da máquina (UTC no GitHub) e as
+             regras de "data no passado"/"carona vencida" falham por 3 horas. -->
+        <argLine>-Duser.timezone=America/Sao_Paulo --add-opens java.base/java.util=ALL-UNNAMED --add-opens java.base/java.lang=ALL-UNNAMED --add-opens java.base/java.lang.reflect=ALL-UNNAMED</argLine>
         <byte-buddy.version>1.17.5</byte-buddy.version>
     </properties>
 
