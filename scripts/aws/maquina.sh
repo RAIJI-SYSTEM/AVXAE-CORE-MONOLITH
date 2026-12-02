@@ -30,6 +30,13 @@ set -euo pipefail
 : "${AWS_REGION_NAME:?AWS_REGION_NAME obrigatório}"
 TARGET_IP="${TARGET_IP:-}"
 ONLY_SERVICE="${ONLY_SERVICE:-}"
+# Valores colados no GitHub às vezes trazem espaço/TAB/quebra de linha invisíveis
+trim() { local v="$1"; v="${v#"${v%%[![:space:]]*}"}"; printf '%s' "${v%"${v##*[![:space:]]}"}"; }
+BORDA_HOST="$(trim "$BORDA_HOST")"
+TARGET_IP="$(trim "$TARGET_IP")"
+IPV4='^[0-9]{1,3}(\.[0-9]{1,3}){3}$'
+[[ "$BORDA_HOST" =~ $IPV4 ]] || { echo "[$MACHINE:$ENVIRONMENT] ERRO: AWS_EC2_HOST_* inválido: '$BORDA_HOST' (só o IP, ex.: 3.147.99.55)" >&2; exit 1; }
+[[ -z "$TARGET_IP" || "$TARGET_IP" =~ $IPV4 ]] || { echo "[$MACHINE:$ENVIRONMENT] ERRO: PRIVATE_IP_* inválido: '$TARGET_IP'" >&2; exit 1; }
 
 log() { echo "[$MACHINE:$ENVIRONMENT] $*"; }
 die() { echo "[$MACHINE:$ENVIRONMENT] ERRO: $*" >&2; exit 1; }
@@ -53,6 +60,7 @@ remote() { ssh "${SSH_OPTS[@]}" "$TARGET" "$@"; }
 
 log "conectando em $TARGET ${TARGET_IP:+(pela borda $BORDA_HOST)} ..."
 for _ in $(seq 1 18); do remote true 2>/dev/null && break; sleep 10; done
+remote true || die "sem conexão SSH com $TARGET (confira AWS_SSH_KEY_* e o IP)"
 remote "command -v docker >/dev/null" || die "Docker ainda não está instalado na máquina (aguarde o user-data do bootstrap)"
 
 if [[ -n "$ONLY_SERVICE" ]]; then
