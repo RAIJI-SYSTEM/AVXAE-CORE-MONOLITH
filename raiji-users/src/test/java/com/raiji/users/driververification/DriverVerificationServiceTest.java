@@ -117,6 +117,32 @@ class DriverVerificationServiceTest {
     }
 
     @Test
+    @DisplayName("limite diário: na 6ª verificação do dia (horário de Brasília) -> 429, sem foto e sem Infosimples")
+    void limiteDiario() {
+        // 12:00 UTC = 09:00 em Brasília: o dia começou às 03:00 UTC
+        Instant inicioDoDia = Instant.parse("2026-11-10T03:00:00Z");
+        when(repository.countBySubAndCreatedAtAfter(SUB, inicioDoDia))
+                .thenReturn((long) DriverVerificationService.MAX_ATTEMPTS_PER_DAY);
+
+        assertThatThrownBy(() -> service.submit(jwt(), foto("image/jpeg"), "12345678901"))
+                .isInstanceOfSatisfying(ResponseStatusException.class, e -> {
+                    assertThat(e.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+                    assertThat(e.getReason()).contains("5 verificações de CNH por dia");
+                });
+        verify(repository, never()).save(any());
+        verifyNoInteractions(storage, events);
+    }
+
+    @Test
+    @DisplayName("limite diário: abaixo do limite segue normalmente")
+    void abaixoDoLimite() {
+        when(repository.countBySubAndCreatedAtAfter(eq(SUB), any()))
+                .thenReturn((long) DriverVerificationService.MAX_ATTEMPTS_PER_DAY - 1);
+
+        assertThat(service.submit(jwt(), foto("image/jpeg"), "12345678901").status()).isEqualTo("PROCESSING");
+    }
+
+    @Test
     @DisplayName("envio: sem foto -> 400; formato -> 415; código -> 400 (mesmo sem Infosimples); válido sem token -> 503")
     void validacoesDeEnvio() {
         when(infosimples.configured()).thenReturn(false);

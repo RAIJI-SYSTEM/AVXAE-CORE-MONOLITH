@@ -14,6 +14,9 @@ public interface DriverApplicationRepository extends JpaRepository<DriverApplica
     /** Há verificação em andamento (recente)? Uma mais antiga que o corte é considerada travada. */
     boolean existsBySubAndStatusAndCreatedAtAfter(String sub, DriverApplicationStatus status, Instant cutoff);
 
+    /** Quantas verificações a conta pediu desde um instante (limite diário: cada uma é paga) */
+    long countBySubAndCreatedAtAfter(String sub, Instant since);
+
     /** CNH aprovada e ainda dentro da validade */
     boolean existsBySubAndStatusAndValidadeGreaterThanEqual(String sub, DriverApplicationStatus status, LocalDate date);
 }

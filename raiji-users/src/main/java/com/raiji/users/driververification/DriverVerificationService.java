@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -38,6 +39,9 @@ public class DriverVerificationService {
 
     /** Verificação "em andamento" há mais tempo que isso é considerada travada */
     static final Duration STALE_AFTER = Duration.ofMinutes(15);
+    /** Cada verificação é uma consulta paga na Infosimples: limite por conta e por dia (horário de Brasília) */
+    static final int MAX_ATTEMPTS_PER_DAY = 5;
+    static final ZoneId BRAZIL = ZoneId.of("America/Sao_Paulo");
     static final Set<String> ACCEPTED_TYPES = Set.of("image/jpeg", "image/png", "image/webp");
     private static final Pattern SECURITY_CODE = Pattern.compile("\\d{6,15}");
 
@@ -142,6 +146,12 @@ public class DriverVerificationService {
                 sub, DriverApplicationStatus.PROCESSING, Instant.now(clock).minus(STALE_AFTER))) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "Já existe uma verificação de CNH em andamento. Aguarde o resultado.");
+        }
+        Instant startOfDay = LocalDate.now(clock.withZone(BRAZIL)).atStartOfDay(BRAZIL).toInstant();
+        if (repository.countBySubAndCreatedAtAfter(sub, startOfDay) >= MAX_ATTEMPTS_PER_DAY) {
+            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
+                    "Você chegou ao limite de " + MAX_ATTEMPTS_PER_DAY
+                            + " verificações de CNH por dia. Tente de novo amanhã.");
         }
 
         DriverApplication application = new DriverApplication();
