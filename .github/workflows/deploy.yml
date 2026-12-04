@@ -153,6 +153,8 @@ jobs:
           STRIPE_WEBHOOK_SECRET: ${{ inputs.environment == 'dev' && secrets.STRIPE_WEBHOOK_SECRET_DEV || secrets.STRIPE_WEBHOOK_SECRET_HOMOLOG }}
           RESEND_API_KEY: ${{ inputs.environment == 'dev' && secrets.RESEND_API_KEY_DEV || secrets.RESEND_API_KEY_HOMOLOG }}
           RESEND_FROM: ${{ inputs.resend-from }}
+          INFO_SIMPLES_KEY: ${{ inputs.environment == 'dev' && secrets.INFO_SIMPLES_KEY_DEV || secrets.INFO_SIMPLES_KEY_HOMOLOG }}
+          AWS_REGION_NAME: ${{ needs.config.outputs.aws-region }}
           BORDA_IP: ${{ inputs.borda-ip }}
           ENVIRONMENT: ${{ inputs.environment }}
           COMPANY_TEST_CNPJS: ${{ inputs.company-test-cnpjs }}
@@ -166,9 +168,14 @@ jobs:
           if [[ -n "$STRIPE_API_KEY" && "$STRIPE_API_KEY" != sk_test_* ]]; then
             echo "::error::STRIPE_API_KEY precisa ser uma chave de testes (sk_test_...)"; exit 1
           fi
-          for v in DB_PASSWORD KEYCLOAK_ADMIN_CLIENT_SECRET STRIPE_API_KEY STRIPE_WEBHOOK_SECRET RESEND_API_KEY RESEND_FROM; do
+          for v in DB_PASSWORD KEYCLOAK_ADMIN_CLIENT_SECRET STRIPE_API_KEY STRIPE_WEBHOOK_SECRET RESEND_API_KEY RESEND_FROM INFO_SIMPLES_KEY; do
             [[ "${!v}" != *"'"* ]] || { echo "::error::$v não pode conter aspas simples"; exit 1; }
           done
+          INFO_SIMPLES_KEY="${INFO_SIMPLES_KEY//[[:space:]]/}"  # token sem espaços: tira TAB/quebra colados
+          # Bucket das fotos da CNH: mesmo nome que o bootstrap-aws.sh cria
+          ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
+          DRIVER_DOCS_BUCKET="raiji-${ENVIRONMENT}-driver-docs-${ACCOUNT_ID}"
+          [[ -n "$INFO_SIMPLES_KEY" ]] || echo "::warning::INFO_SIMPLES_KEY_${ENVIRONMENT^^} não configurado: a verificação de CNH responde 503"
           umask 077
           cat > "$RUNNER_TEMP/maquina.env" <<EOF
           APP_IMAGE_TAG=$IMAGE_TAG
@@ -179,6 +186,9 @@ jobs:
           STRIPE_WEBHOOK_SECRET='$STRIPE_WEBHOOK_SECRET'
           RESEND_API_KEY='$RESEND_API_KEY'
           RESEND_FROM='$RESEND_FROM'
+          INFO_SIMPLES_KEY='$INFO_SIMPLES_KEY'
+          DRIVER_DOCS_BUCKET=$DRIVER_DOCS_BUCKET
+          AWS_REGION=$AWS_REGION_NAME
           RAIJI_COMPANY_TEST_CNPJS=$COMPANY_TEST_CNPJS
           RAIJI_DRIVER_VERIFICATION_SKIP=$DRIVER_VERIFICATION_SKIP
           EOF

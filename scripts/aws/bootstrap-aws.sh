@@ -77,6 +77,28 @@ aws iam put-role-policy --role-name "$ROLE" --policy-name ecr-pull --policy-docu
      \"Resource\": \"arn:aws:ecr:$REGION:*:repository/raiji-*\"}
   ]}"
 
+# --- S3: fotos da CNH (privado; o monolito guarda só durante a verificação) ------------
+# O nome leva o número da conta porque nomes de bucket são únicos no mundo todo.
+# O deploy (deploy.yml) monta o mesmo nome, então não há variable para cadastrar.
+ACCOUNT_ID="$("${AWS[@]}" sts get-caller-identity --query Account --output text)"
+DOCS_BUCKET="raiji-$ENVIRONMENT-driver-docs-$ACCOUNT_ID"
+if ! "${AWS[@]}" s3api head-bucket --bucket "$DOCS_BUCKET" >/dev/null 2>&1; then
+  "${AWS[@]}" s3api create-bucket --bucket "$DOCS_BUCKET" \
+    --create-bucket-configuration LocationConstraint="$REGION" >/dev/null
+  log "bucket S3 $DOCS_BUCKET criado"
+fi
+"${AWS[@]}" s3api put-public-access-block --bucket "$DOCS_BUCKET" --public-access-block-configuration \
+  BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+# Rede de segurança: a foto é apagada na decisão; se algo falhar, some sozinha em 7 dias
+"${AWS[@]}" s3api put-bucket-lifecycle-configuration --bucket "$DOCS_BUCKET" --lifecycle-configuration \
+  '{"Rules":[{"ID":"apaga-fotos-antigas","Status":"Enabled","Filter":{},"Expiration":{"Days":7}}]}'
+aws iam put-role-policy --role-name "$ROLE" --policy-name driver-docs --policy-document "{
+  \"Version\": \"2012-10-17\",
+  \"Statement\": [
+    {\"Effect\": \"Allow\", \"Action\": [\"s3:PutObject\", \"s3:GetObject\", \"s3:DeleteObject\"],
+     \"Resource\": \"arn:aws:s3:::$DOCS_BUCKET/*\"}
+  ]}"
+
 # --- Rede: grupo interno (as três se falam) e grupo público (só a borda) ---------------
 VPC_ID="$("${AWS[@]}" ec2 describe-vpcs --filters Name=is-default,Values=true --query 'Vpcs[0].VpcId' --output text)"
 [[ "$VPC_ID" != None ]] || { echo "a região não tem VPC padrão" >&2; exit 1; }
@@ -208,5 +230,6 @@ cat <<FIM
  Só no monolith (Environment "$ENVIRONMENT"):
    DB_PASSWORD_$SUFFIX, KEYCLOAK_ADMIN_PASSWORD_$SUFFIX,
    KEYCLOAK_ADMIN_CLIENT_SECRET_$SUFFIX, STRIPE_API_KEY_$SUFFIX (opcional, sk_test_)
+   INFO_SIMPLES_KEY_$SUFFIX (verificação da CNH; fotos no bucket $DOCS_BUCKET)
 ==========================================================================
 FIM

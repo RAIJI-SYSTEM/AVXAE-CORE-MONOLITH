@@ -50,8 +50,15 @@ services:
       # E-mails do app (opcional): sem a chave, nada é enviado
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       RESEND_FROM: ${RESEND_FROM:-Raiji <onboarding@resend.dev>}
-      # Sem S3 por enquanto: foto da CNH desligada
-      DRIVER_DOCS_BUCKET: ""
+      # Verificação da CNH: Infosimples (sem a chave responde 503) + foto no S3 privado.
+      # S3 de verdade: sem endpoint e sem chaves, o acesso vem do papel IAM da máquina.
+      INFO_SIMPLES_KEY: ${INFO_SIMPLES_KEY:-}
+      DRIVER_DOCS_BUCKET: ${DRIVER_DOCS_BUCKET:-}
+      AWS_REGION: ${AWS_REGION:-us-east-2}
+      DRIVER_DOCS_S3_ENDPOINT: ""
+      DRIVER_DOCS_S3_PATH_STYLE: "false"
+      DRIVER_DOCS_S3_ACCESS_KEY: ""
+      DRIVER_DOCS_S3_SECRET_KEY: ""
       FIREBASE_CREDENTIALS_FILE: /run/secrets/raiji/firebase-service-account.json
     volumes:
       - ./secrets:/run/secrets/raiji:ro
