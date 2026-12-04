@@ -99,6 +99,41 @@ aws iam put-role-policy --role-name "$ROLE" --policy-name driver-docs --policy-d
      \"Resource\": \"arn:aws:s3:::$DOCS_BUCKET/*\"}
   ]}"
 
+# --- S3: mídia do chat (fotos, áudios, documentos) -----------------------------------
+# O S3 é só o "correio": cada aparelho baixa e guarda a sua cópia ao abrir a conversa.
+# O chat para de dar links em 24 h; o S3 apaga no dia seguinte (a regra do S3 conta em dias).
+# O app envia e baixa DIRETO do S3 (links assinados), por isso o CORS com os endereços do app.
+MEDIA_BUCKET="raiji-$ENVIRONMENT-chat-media-$ACCOUNT_ID"
+origins_var="CHAT_MEDIA_ORIGINS_$SUFFIX"
+MEDIA_ORIGINS="${!origins_var:-http://localhost}"
+if ! "${AWS[@]}" s3api head-bucket --bucket "$MEDIA_BUCKET" >/dev/null 2>&1; then
+  "${AWS[@]}" s3api create-bucket --bucket "$MEDIA_BUCKET" \
+    --create-bucket-configuration LocationConstraint="$REGION" >/dev/null
+  log "bucket S3 $MEDIA_BUCKET criado"
+fi
+"${AWS[@]}" s3api put-public-access-block --bucket "$MEDIA_BUCKET" --public-access-block-configuration \
+  BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+"${AWS[@]}" s3api put-bucket-lifecycle-configuration --bucket "$MEDIA_BUCKET" --lifecycle-configuration \
+  '{"Rules":[{"ID":"apaga-midia-do-chat","Status":"Enabled","Filter":{"Prefix":"conversations/"},
+    "Expiration":{"Days":1},"AbortIncompleteMultipartUpload":{"DaysAfterInitiation":1}}]}'
+origins_json="$(printf '%s' "$MEDIA_ORIGINS" | tr -d '[:space:]' | sed 's/,/","/g; s/^/"/; s/$/"/')"
+"${AWS[@]}" s3api put-bucket-cors --bucket "$MEDIA_BUCKET" --cors-configuration "{
+  \"CORSRules\": [{
+    \"AllowedOrigins\": [$origins_json],
+    \"AllowedMethods\": [\"GET\", \"HEAD\", \"POST\"],
+    \"AllowedHeaders\": [\"*\"],
+    \"ExposeHeaders\": [\"ETag\"],
+    \"MaxAgeSeconds\": 3000
+  }]}"
+aws iam put-role-policy --role-name "$ROLE" --policy-name chat-media --policy-document "{
+  \"Version\": \"2012-10-17\",
+  \"Statement\": [
+    {\"Effect\": \"Allow\", \"Action\": [\"s3:PutObject\", \"s3:GetObject\", \"s3:DeleteObject\"],
+     \"Resource\": \"arn:aws:s3:::$MEDIA_BUCKET/*\"},
+    {\"Effect\": \"Allow\", \"Action\": [\"s3:ListBucket\"], \"Resource\": \"arn:aws:s3:::$MEDIA_BUCKET\"}
+  ]}"
+log "mídia do chat: $MEDIA_BUCKET (CORS: $MEDIA_ORIGINS)"
+
 # --- Rede: grupo interno (as três se falam) e grupo público (só a borda) ---------------
 VPC_ID="$("${AWS[@]}" ec2 describe-vpcs --filters Name=is-default,Values=true --query 'Vpcs[0].VpcId' --output text)"
 [[ "$VPC_ID" != None ]] || { echo "a região não tem VPC padrão" >&2; exit 1; }
