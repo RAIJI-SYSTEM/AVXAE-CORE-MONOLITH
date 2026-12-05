@@ -110,6 +110,14 @@ jobs:
       - name: mvn clean verify (unitários + integração + JaCoCo >= 80%)
         run: mvn ${{ env.MAVEN_ARGS }} clean verify
 
+      # O check do raiji-app é app-only; este passo cobre o agregado das
+      # dependências (security, users, rides e deliveries; app/common ficam
+      # fora do report-aggregate). Baseline 78% (hoje ~78,2%), meta 80%.
+      - name: Gate de cobertura agregada (linhas >= 78%; meta 80%)
+        env:
+          AGGREGATE_COVERAGE_MINIMUM: "0.78"
+        run: python3 scripts/check-aggregate-coverage.py raiji-app/target/site/jacoco-aggregate/jacoco.csv
+
       - name: Upload relatório JaCoCo
         if: always()
         uses: actions/upload-artifact@v4
