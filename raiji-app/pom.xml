@@ -188,6 +188,32 @@
                 </execution>
             </executions>
         </plugin>
+
+        <!-- Gate agregado: o check acima mede só o bundle do raiji-app. Este
+             passo lê o CSV do report-aggregate (security, users, rides e
+             deliveries; o goal não agrega app nem common) e falha se as
+             linhas ficarem abaixo do baseline de 78% (meta: 80%). Fica
+             declarado depois do JaCoCo para rodar no fim da mesma fase. -->
+        <plugin>
+            <groupId>org.codehaus.mojo</groupId>
+            <artifactId>exec-maven-plugin</artifactId>
+            <version>3.5.0</version>
+            <executions>
+                <execution>
+                    <id>gate-cobertura-agregada</id>
+                    <phase>verify</phase>
+                    <goals><goal>exec</goal></goals>
+                    <configuration>
+                        <workingDirectory>${project.basedir}</workingDirectory>
+                        <executable>python3</executable>
+                        <arguments>
+                            <argument>../scripts/check-aggregate-coverage.py</argument>
+                            <argument>target/site/jacoco-aggregate/jacoco.csv</argument>
+                        </arguments>
+                    </configuration>
+                </execution>
+            </executions>
+        </plugin>
     </plugins>
 </build>
 </project>
