@@ -77,7 +77,23 @@
              regras de "data no passado"/"carona vencida" falham por 3 horas. -->
         <argLine>-Duser.timezone=America/Sao_Paulo --add-opens java.base/java.util=ALL-UNNAMED --add-opens java.base/java.lang=ALL-UNNAMED --add-opens java.base/java.lang.reflect=ALL-UNNAMED</argLine>
         <byte-buddy.version>1.17.5</byte-buddy.version>
+        <!-- Ligado por padrão; os perfis abaixo desligam quando não há relatório
+             (build com -DskipTests ou -Djacoco.skip=true, como no CI por módulo e no PIT). -->
+        <coverage.gate.skip>false</coverage.gate.skip>
     </properties>
+
+    <profiles>
+        <profile>
+            <id>sem-gate-quando-pula-testes</id>
+            <activation><property><name>skipTests</name></property></activation>
+            <properties><coverage.gate.skip>true</coverage.gate.skip></properties>
+        </profile>
+        <profile>
+            <id>sem-gate-quando-pula-jacoco</id>
+            <activation><property><name>jacoco.skip</name></property></activation>
+            <properties><coverage.gate.skip>true</coverage.gate.skip></properties>
+        </profile>
+    </profiles>
 
     <build>
     <finalName>raiji-app</finalName>
@@ -204,6 +220,7 @@
                     <phase>verify</phase>
                     <goals><goal>exec</goal></goals>
                     <configuration>
+                        <skip>${coverage.gate.skip}</skip>
                         <workingDirectory>${project.basedir}</workingDirectory>
                         <executable>python3</executable>
                         <arguments>
