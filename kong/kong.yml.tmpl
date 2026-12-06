@@ -82,7 +82,7 @@ services:
           - /chat
         strip_path: true
         plugins:
-          # O app (web em :3000, Android em http://localhost) chama o chat em outra
+          # O app (web em :3000, Android em http://localhost, iOS em capacitor://localhost) chama o chat em outra
           # origem. O chat não trata CORS: o Kong responde o preflight e os cabeçalhos.
           # (Só aqui: o monolito já responde CORS sozinho, e duplicar quebra o navegador.)
           - name: cors
@@ -90,6 +90,7 @@ services:
               origins:
                 - http://localhost:3000
                 - http://localhost
+                - capacitor://localhost
               methods: [GET, POST, PUT, PATCH, DELETE, OPTIONS]
               headers: [Authorization, Content-Type]
               exposed_headers: [Content-Length]

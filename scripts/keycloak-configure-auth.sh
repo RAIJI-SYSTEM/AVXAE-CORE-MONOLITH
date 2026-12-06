@@ -136,10 +136,10 @@ CLIENT_UUID="$(curl -fsS -H "Authorization: Bearer $TOKEN" \
 api PUT "/clients/$CLIENT_UUID" '{
   "redirectUris": ["http://localhost:3000/*", "http://localhost:5173/*", "http://localhost:8080/*",
                    "http://localhost:8000/*", "com.raiji.app://auth/callback"],
-  "webOrigins": ["+", "http://localhost"],
+  "webOrigins": ["+", "http://localhost", "capacitor://localhost"],
   "attributes": { "pkce.code.challenge.method": "S256", "post.logout.redirect.uris": "+" }
 }' >/dev/null
-log "client $CLIENT_ID: PKCE S256, retorno com.raiji.app://auth/callback, CORS http://localhost"
+log "client $CLIENT_ID: PKCE S256, retorno com.raiji.app://auth/callback, CORS http://localhost (Android) e capacitor://localhost (iOS)"
 
 # --- 3) Google -------------------------------------------------------------------
 if [[ -n "${GOOGLE_CLIENT_ID:-}" && -n "${GOOGLE_CLIENT_SECRET:-}" ]]; then
