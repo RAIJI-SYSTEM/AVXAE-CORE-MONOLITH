@@ -7,5 +7,11 @@
 }
 
 {$API_SITE} {
-	reverse_proxy kong:8000
+	# Grafana (observabilidade), que roda na máquina do chat: /grafana/...
+	handle /grafana* {
+		reverse_proxy {$CHAT_IP}:3300
+	}
+	handle {
+		reverse_proxy kong:8000
+	}
 }

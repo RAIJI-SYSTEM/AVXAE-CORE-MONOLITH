@@ -14,6 +14,8 @@ services:
       # IP: ":80" e ":8000" (HTTP). Com domínio: "app.seudominio.com" e "api.seudominio.com" (HTTPS automático)
       FRONT_SITE: ${FRONT_SITE:-:80}
       API_SITE: ${API_SITE:-:8000}
+      # Grafana em /grafana no domínio da API (deploy/aws/observabilidade)
+      CHAT_IP: ${CHAT_IP:?CHAT_IP obrigatório}
     ports:
       - "80:80"
       - "443:443"

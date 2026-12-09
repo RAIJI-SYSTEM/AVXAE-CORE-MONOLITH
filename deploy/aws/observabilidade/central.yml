@@ -1,0 +1,68 @@
+# =============================================================================
+# Observabilidade na AWS — parte CENTRAL (roda na máquina do chat).
+# Grafana + Prometheus + Loki. Os agentes de cada máquina (agente.yml) mandam
+# logs para o Loki e expõem métricas que o Prometheus coleta pelo IP privado.
+#
+# Grafana: https://api.<domínio>/grafana (o Caddy da borda encaminha para cá).
+# Quem sobe: scripts/aws/observabilidade.sh
+# =============================================================================
+name: raiji-obs-central
+
+services:
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: raiji-prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+      - --storage.tsdb.retention.size=1GB
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
+    mem_limit: 384m
+    restart: unless-stopped
+
+  loki:
+    image: grafana/loki:3.3.2
+    container_name: raiji-loki
+    command: -config.file=/etc/loki/loki-config.yml
+    volumes:
+      - ./loki-config.yml:/etc/loki/loki-config.yml:ro
+      - loki-data:/loki
+    ports:
+      # Só a rede interna alcança (security group interno); os promtails mandam para cá.
+      - "3100:3100"
+    mem_limit: 384m
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    container_name: raiji-grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD obrigatório}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_SERVER_ROOT_URL: ${PUBLIC_API_URL:?PUBLIC_API_URL obrigatório}/grafana/
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/servicos.json
+    volumes:
+      - ./datasources.yml:/etc/grafana/provisioning/datasources/datasources.yml:ro
+      - ./dashboards.yml:/etc/grafana/provisioning/dashboards/dashboards.yml:ro
+      - ./dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      # Só a borda (Caddy) alcança pela rede interna.
+      - "3300:3000"
+    depends_on: [prometheus, loki]
+    mem_limit: 256m
+    restart: unless-stopped
+
+volumes:
+  prometheus-data:
+  loki-data:
+  grafana-data:

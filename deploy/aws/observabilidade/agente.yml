@@ -1,0 +1,90 @@
+# =============================================================================
+# Observabilidade na AWS — AGENTE (roda em cada uma das 3 máquinas).
+#   promtail       -> logs dos containers raiji-* para o Loki (máquina do chat)
+#   node-exporter  -> CPU, memória e disco da máquina (porta 9100, rede interna)
+#   probe-exporter -> containers, sondas de saúde, Postgres/Mongo/RabbitMQ (9101)
+#   keycloak-events (só na borda, profile "borda") -> logins/admin events no Loki
+#
+# Variáveis (arquivo agente.env gerado por scripts/aws/observabilidade.sh):
+#   MAQUINA, REDE (rede docker da máquina), LOKI_URL, e as do probe-exporter.
+# =============================================================================
+name: raiji-obs-agente
+
+services:
+  promtail:
+    image: grafana/promtail:3.3.2
+    container_name: raiji-promtail
+    command: [-config.file=/etc/promtail/promtail.yml, -config.expand-env=true]
+    environment:
+      MAQUINA: ${MAQUINA:?MAQUINA obrigatório}
+      LOKI_URL: ${LOKI_URL:?LOKI_URL obrigatório}
+    volumes:
+      - ./promtail.yml:/etc/promtail/promtail.yml:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - promtail-positions:/positions
+    mem_limit: 128m
+    restart: unless-stopped
+    networks: [maquina]
+
+  node-exporter:
+    image: prom/node-exporter:v1.8.2
+    container_name: raiji-node-exporter
+    command: ["--path.rootfs=/host"]
+    pid: host
+    volumes:
+      - /:/host:ro,rslave
+    ports:
+      - "9100:9100"
+    mem_limit: 64m
+    restart: unless-stopped
+    networks: [maquina]
+
+  probe-exporter:
+    build: ./exporter
+    image: raiji-probe-exporter:local
+    container_name: raiji-probe-exporter
+    environment:
+      PORT: "9101"
+      CONTAINER_PREFIX: raiji
+      PROBE_TARGETS: ${PROBE_TARGETS:-}
+      RABBITMQ_MGMT_URL: ${RABBITMQ_MGMT_URL:-http://desligado.invalid}
+      RABBITMQ_USER: ${RABBITMQ_USER:-raiji}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-}
+      KONG_STATUS_URL: ${KONG_STATUS_URL:-http://desligado.invalid}
+      POSTGRES_CONTAINER: ${POSTGRES_CONTAINER:-nenhum}
+      POSTGRES_USER: ${POSTGRES_USER:-raiji}
+      POSTGRES_DB: ${POSTGRES_DB:-raiji_app}
+      MONGO_CONTAINER: ${MONGO_CONTAINER:-nenhum}
+      MONGO_DB: ${MONGO_DB:-raiji}
+      RESULTS_FILE: /tmp/sem-resultados.json
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    ports:
+      - "9101:9101"
+    mem_limit: 128m
+    restart: unless-stopped
+    networks: [maquina]
+
+  keycloak-events:
+    profiles: [borda]
+    build: ./keycloak-events
+    image: raiji-keycloak-events:local
+    container_name: raiji-keycloak-events
+    environment:
+      KEYCLOAK_URL: http://keycloak:8080
+      KEYCLOAK_REALM: raiji
+      KEYCLOAK_ADMIN_USER: admin
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-}
+      POLL_SECONDS: "15"
+      MAX_EVENTS: "200"
+    mem_limit: 64m
+    restart: unless-stopped
+    networks: [maquina]
+
+volumes:
+  promtail-positions:
+
+networks:
+  maquina:
+    name: ${REDE:?REDE obrigatório}
+    external: true

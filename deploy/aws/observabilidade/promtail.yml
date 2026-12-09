@@ -1,0 +1,34 @@
+# Promtail da AWS: logs dos containers raiji-* desta máquina -> Loki central.
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+
+positions:
+  filename: /positions/positions.yaml
+
+clients:
+  - url: ${LOKI_URL}/loki/api/v1/push
+
+scrape_configs:
+  - job_name: docker
+    docker_sd_configs:
+      - host: unix:///var/run/docker.sock
+        refresh_interval: 10s
+    relabel_configs:
+      - source_labels: ["__meta_docker_container_name"]
+        regex: "/(raiji-loki|raiji-promtail|raiji-prometheus|raiji-grafana|raiji-node-exporter)"
+        action: drop
+      - source_labels: ["__meta_docker_container_name"]
+        regex: "/raiji-.*"
+        action: keep
+      - source_labels: ["__meta_docker_container_name"]
+        regex: "/(.*)"
+        target_label: container
+      - source_labels: ["__meta_docker_container_log_stream"]
+        target_label: stream
+      - source_labels: ["__meta_docker_container_label_com_docker_compose_service"]
+        target_label: compose_service
+      - target_label: maquina
+        replacement: ${MAQUINA}
+    pipeline_stages:
+      - docker: {}

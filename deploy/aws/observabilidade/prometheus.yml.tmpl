@@ -1,0 +1,48 @@
+# Prometheus da AWS (gerado por scripts/aws/observabilidade.sh a partir deste modelo).
+# Coleta os agentes das 3 máquinas pelo IP privado.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 30s
+  external_labels:
+    env: __ENV__
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  - job_name: node-exporter
+    static_configs:
+      - targets: ["__BORDA_IP__:9100"]
+        labels: { maquina: borda }
+      - targets: ["__MONOLITO_IP__:9100"]
+        labels: { maquina: monolito }
+      - targets: ["__CHAT_IP__:9100"]
+        labels: { maquina: chat }
+
+  # Cada máquina só tem parte dos serviços: as métricas que não são dela
+  # (ex.: Postgres na borda) vêm zeradas e são descartadas aqui.
+  - job_name: probe-exporter
+    static_configs:
+      - targets: ["__BORDA_IP__:9101"]
+        labels: { maquina: borda }
+      - targets: ["__MONOLITO_IP__:9101"]
+        labels: { maquina: monolito }
+      - targets: ["__CHAT_IP__:9101"]
+        labels: { maquina: chat }
+    metric_relabel_configs:
+      - source_labels: [maquina, __name__]
+        regex: "(monolito|chat);raiji_(rabbit|kong)_.*"
+        action: drop
+      - source_labels: [maquina, __name__]
+        regex: "(borda|chat);raiji_pg_.*"
+        action: drop
+      - source_labels: [maquina, __name__]
+        regex: "(borda|monolito);raiji_mongo_.*"
+        action: drop
+      - source_labels: [maquina, __name__]
+        regex: "(borda|monolito|chat);raiji_scale_.*"
+        action: drop
